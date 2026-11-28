@@ -335,6 +335,7 @@ enum AgentConfigurationCommand {
     private static func controlSource(for model: XiaomiRemoteModel) -> OnboardingControlSource {
         if model.isAppleSiriRemote { return .siriRemote }
         if model.isChromecastRemote { return .chromecastRemote }
+        if model.isJMGORemote { return .jmgoRemote }
         return .xiaomiRemote
     }
 

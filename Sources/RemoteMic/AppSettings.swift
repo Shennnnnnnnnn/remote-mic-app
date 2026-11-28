@@ -1623,7 +1623,7 @@ final class AppSettings: ObservableObject {
         onboardingControlSource = source
         onboardingControlMethod = source.legacyControlMethod
         switch source {
-        case .xiaomiRemote, .siriRemote, .chromecastRemote:
+        case .xiaomiRemote, .jmgoRemote, .siriRemote, .chromecastRemote:
             onboardingRemoteAvailability = .hasRemote
         case .appleCompanion, .webRemote:
             onboardingRemoteAvailability = .noRemote
@@ -2059,7 +2059,7 @@ final class AppSettings: ObservableObject {
         }
         guard matches.count == 1, let index = matches.first else { return nil }
         let profile = remoteDeviceProfiles[index]
-        guard profile.bluetoothIdentifier == nil, !profile.model.usesPrivateAdapter else {
+        guard profile.bluetoothIdentifier == nil, !profile.model.usesDedicatedAdapter else {
             return nil
         }
         return index
@@ -2093,7 +2093,7 @@ final class AppSettings: ObservableObject {
         }
         let matches = remoteDeviceProfiles.indices.filter { index in
             let profile = remoteDeviceProfiles[index]
-            guard !profile.model.usesPrivateAdapter, let identifier = profile.bluetoothIdentifier else {
+            guard !profile.model.usesDedicatedAdapter, let identifier = profile.bluetoothIdentifier else {
                 return false
             }
             return RemoteIdentityFingerprint.candidates(for: identifier).contains(fingerprint)
@@ -2109,7 +2109,7 @@ final class AppSettings: ObservableObject {
             return remoteDeviceProfiles[index].id
         }
         if let index = remoteDeviceProfiles.firstIndex(where: {
-            !$0.model.usesPrivateAdapter && $0.hidFingerprint == nil && $0.bluetoothIdentifier == nil
+            !$0.model.usesDedicatedAdapter && $0.hidFingerprint == nil && $0.bluetoothIdentifier == nil
         }) {
             remoteDeviceProfiles[index].hidFingerprint = fingerprint
             return remoteDeviceProfiles[index].id
@@ -2177,6 +2177,37 @@ final class AppSettings: ObservableObject {
         )
         remoteDeviceProfiles.append(profile)
         ensureGestureTiming(for: .chromecastVoiceRemote, profileID: profile.id)
+        return profile.id
+    }
+
+    @discardableResult
+    func registerJMGORemote(fingerprint: String) -> UUID {
+        if let existing = remoteDeviceProfiles.first(where: {
+            $0.hidFingerprint == fingerprint && $0.model == .jmgoController
+        }) {
+            return existing.id
+        }
+        if let existing = remoteDeviceProfiles.first(where: { $0.model == .jmgoController }) {
+            if let idx = remoteDeviceProfiles.firstIndex(where: { $0.id == existing.id }) {
+                remoteDeviceProfiles[idx].hidFingerprint = fingerprint
+            }
+            return existing.id
+        }
+        if let index = remoteDeviceProfiles.firstIndex(where: {
+            $0.bluetoothIdentifier == nil && $0.hidFingerprint == nil && $0.model == .unknown
+        }) {
+            remoteDeviceProfiles[index].model = .jmgoController
+            remoteDeviceProfiles[index].hidFingerprint = fingerprint
+            ensureGestureTiming(for: .jmgoController, profileID: remoteDeviceProfiles[index].id)
+            return remoteDeviceProfiles[index].id
+        }
+        let profile = RemoteDeviceProfile(
+            model: .jmgoController,
+            hidFingerprint: fingerprint,
+            mappings: mappingsForNewRemote()
+        )
+        remoteDeviceProfiles.append(profile)
+        ensureGestureTiming(for: .jmgoController, profileID: profile.id)
         return profile.id
     }
 

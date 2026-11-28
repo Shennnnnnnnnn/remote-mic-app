@@ -2001,6 +2001,9 @@ struct SettingsView: View {
             UnrecognizedRemotePhoto()
                 .frame(width: 82, height: 166)
             #endif
+        } else if settings.selectedRemoteProfile?.model.isJMGORemote == true {
+            JMGORemoteGraphic()
+                .frame(width: 82, height: 166)
         } else if let model = settings.selectedRemoteProfile?.model,
                   let resource = VoiceRemoteCatalog.photoResource(for: model) {
             // 型号在目录里 → 用目录指定的那张真机图。
@@ -3262,7 +3265,9 @@ struct SettingsView: View {
             RemoteMappingCanvas(
                 selectedButton: $selectedRemoteButton,
                 activeButtons: model.activeRemoteButtons,
-                voiceActive: model.isStreaming,
+                voiceActive: settings.selectedRemoteProfile?.model.isJMGORemote == true
+                    ? model.isJMGOVoiceActive
+                    : model.isStreaming,
                 remoteModel: settings.selectedRemoteProfile?.model,
                 actionSummary: { button, trigger in mappingActionSummary(for: button, trigger: trigger) },
                 holdSummary: { button in mappingHoldSummary(for: button) },

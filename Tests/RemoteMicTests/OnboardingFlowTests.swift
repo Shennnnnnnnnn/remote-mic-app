@@ -4142,6 +4142,9 @@ struct OnboardingFlowTests {
                 #expect(remoteSource.settings.onboardingControlSource == .xiaomiRemote)
                 #expect(remoteSource.settings.onboardingXiaomiRemoteModel == model)
                 #expect(!remoteSource.settings.siriRemoteEnabled)
+            case .jmgo:
+                #expect(remoteSource.settings.onboardingControlSource == .jmgoRemote)
+                #expect(!remoteSource.settings.siriRemoteEnabled)
             case let .apple(generation):
                 #expect(remoteSource.settings.onboardingControlSource == .siriRemote)
                 #expect(remoteSource.settings.onboardingAppleRemoteGeneration == generation)
@@ -4149,7 +4152,7 @@ struct OnboardingFlowTests {
             }
         }
         for source in visibleSources where source != .siriRemote {
-            guard source != .xiaomiRemote else { continue }
+            guard source != .xiaomiRemote && source != .jmgoRemote else { continue }
             let id = "control-source.\(source.rawValue)"
             invoke(id, on: remoteSource)
             #expect(remoteSource.settings.onboardingControlSource == source)

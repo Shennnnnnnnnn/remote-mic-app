@@ -57,6 +57,31 @@ enum RemoteMappingLayout {
     static let voiceAnchor = UnitPoint(x: 0.630, y: 0.099)
     static let voiceTargetY: CGFloat = 0.07
 
+    static let jmgoButtonPlacements: [RemoteMappingPlacement] = [
+        RemoteMappingPlacement(button: .power, side: .left, anchor: UnitPoint(x: 0.355, y: 0.095), targetY: 0.08),
+        RemoteMappingPlacement(button: .up, side: .left, anchor: UnitPoint(x: 0.500, y: 0.175), targetY: 0.23),
+        RemoteMappingPlacement(button: .left, side: .left, anchor: UnitPoint(x: 0.355, y: 0.255), targetY: 0.38),
+        RemoteMappingPlacement(button: .back, side: .left, anchor: UnitPoint(x: 0.365, y: 0.415), targetY: 0.53),
+        RemoteMappingPlacement(button: .apps, side: .left, anchor: UnitPoint(x: 0.355, y: 0.515), targetY: 0.68),
+        RemoteMappingPlacement(button: .volumeDown, side: .left, anchor: UnitPoint(x: 0.500, y: 0.595), targetY: 0.83),
+        RemoteMappingPlacement(button: .right, side: .right, anchor: UnitPoint(x: 0.645, y: 0.255), targetY: 0.215),
+        RemoteMappingPlacement(button: .ok, side: .right, anchor: UnitPoint(x: 0.500, y: 0.255), targetY: 0.36),
+        RemoteMappingPlacement(button: .down, side: .right, anchor: UnitPoint(x: 0.500, y: 0.335), targetY: 0.505),
+        RemoteMappingPlacement(button: .home, side: .right, anchor: UnitPoint(x: 0.635, y: 0.415), targetY: 0.65),
+        RemoteMappingPlacement(button: .menu, side: .right, anchor: UnitPoint(x: 0.645, y: 0.515), targetY: 0.795),
+        RemoteMappingPlacement(button: .volumeUp, side: .right, anchor: UnitPoint(x: 0.500, y: 0.500), targetY: 0.94),
+    ]
+
+    static let jmgoVoiceAnchor = UnitPoint(x: 0.625, y: 0.095)
+
+    static func placements(for model: XiaomiRemoteModel?) -> [RemoteMappingPlacement] {
+        model?.isJMGORemote == true ? jmgoButtonPlacements : buttonPlacements
+    }
+
+    static func voiceAnchor(for model: XiaomiRemoteModel?) -> UnitPoint {
+        model?.isJMGORemote == true ? jmgoVoiceAnchor : voiceAnchor
+    }
+
     static func remotePoint(for anchor: UnitPoint, canvasWidth: CGFloat) -> CGPoint {
         let remoteOrigin = CGPoint(
             x: canvasWidth / 2 - remoteSize.width / 2,
@@ -152,7 +177,7 @@ struct RemoteMappingCanvas: View {
 
                 connectionLines(metrics: metrics)
 
-                ForEach(RemoteMappingLayout.buttonPlacements) { placement in
+                ForEach(RemoteMappingLayout.placements(for: remoteModel)) { placement in
                     mappingCard(placement.button)
                         .frame(width: metrics.cardWidth, height: metrics.cardHeight)
                         .position(
@@ -174,7 +199,7 @@ struct RemoteMappingCanvas: View {
 
     private func connectionLines(metrics: Metrics) -> some View {
         Canvas { context, _ in
-            for placement in RemoteMappingLayout.buttonPlacements {
+            for placement in RemoteMappingLayout.placements(for: remoteModel) {
                 drawConnection(
                     context: &context,
                     start: metrics.remotePoint(for: placement.anchor),
@@ -186,7 +211,7 @@ struct RemoteMappingCanvas: View {
             }
             drawConnection(
                 context: &context,
-                start: metrics.remotePoint(for: RemoteMappingLayout.voiceAnchor),
+                start: metrics.remotePoint(for: RemoteMappingLayout.voiceAnchor(for: remoteModel)),
                 end: metrics.cardEdgePoint(side: .right, targetY: RemoteMappingLayout.voiceTargetY),
                 side: .right,
                 selected: voiceActive,
@@ -460,7 +485,9 @@ private struct MappingRemotePhoto: View {
 
     var body: some View {
         Group {
-            if let photo = MappingRemoteImageResource.image(for: model) {
+            if model?.isJMGORemote == true {
+                JMGORemoteGraphic()
+            } else if let photo = MappingRemoteImageResource.image(for: model) {
                 Image(nsImage: photo)
                     .resizable()
                     .aspectRatio(contentMode: .fill)

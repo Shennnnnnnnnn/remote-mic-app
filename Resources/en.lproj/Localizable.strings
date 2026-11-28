@@ -61,6 +61,7 @@
 "connection.status.connected_to_device" = "Xiaomi remote connected";
 "connection.status.apple_remote_connected" = "Apple Remote connected";
 "connection.status.chromecast_connected" = "Chromecast remote connected";
+"connection.status.jmgo_connected" = "JMGO Controller connected";
 "connection.status.reconnecting" = "Connection lost; preparing to reconnect";
 "connection.error.voice_service_timeout" = "Remote voice service initialization timed out";
 "connection.error.invalid_voice_response" = "The remote returned an invalid voice capability response";
@@ -105,6 +106,8 @@
 "remote.button.full.netflix" = "NETFLIX button";
 "remote.button.full.input" = "Input button";
 "remote.button.short.input" = "Input";
+"remote.button.full.apps" = "Apps button";
+"remote.button.short.apps" = "Apps";
 "siri_remote.mapping.voice.title" = "Siri voice button";
 "siri_remote.mapping.voice.fixed" = "Voice Input Only";
 "siri_remote.mapping.voice.detail" = "Hold the Siri button to use the remote microphone. This button cannot be assigned another action.";
@@ -375,6 +378,7 @@
 "remote.device.model.apple_siri_remote_a2854" = "Apple Remote Type-C";
 "remote.device.model.apple_siri_remote_a2540" = "Apple Remote Lightning";
 "remote.device.model.chromecast_voice_remote" = "Chromecast Remote";
+"remote.device.model.jmgo_controller" = "JMGO Controller";
 "remote.device.model.unknown" = "Unidentified remote";
 "remote.device.custom_name" = "Custom name";
 "remote.device.bind_button" = "Set Up Button Controls";
@@ -940,6 +944,8 @@
 "onboarding.control_source.apple_remote.generation_7.title" = "Apple Remote (7th Generation)";
 "onboarding.control_source.chromecast_remote.title" = "Chromecast Voice Remote";
 "onboarding.control_source.chromecast_remote.detail" = "Choose hold-to-talk or tap once to start and again to stop.";
+"onboarding.control_source.jmgo_remote.title" = "JMGO Controller";
+"onboarding.control_source.jmgo_remote.detail" = "Physical voice button: hold to speak, release to finish.";
 "onboarding.control_source.apple_companion.title" = "iOS / watchOS App";
 "onboarding.control_source.apple_companion.detail" = "Both iPhone and Apple Watch support hold and toggle modes.";
 "onboarding.apple_companion.title" = "Connect iPhone or Apple Watch";
@@ -1013,6 +1019,9 @@
 "onboarding.remote.chromecast_pairing.title" = "Connect Chromecast Voice Remote for the first time";
 "onboarding.remote.chromecast_pairing.first" = "Open System Settings → Bluetooth, keep the remote near your Mac, and make sure it is awake";
 "onboarding.remote.chromecast_pairing.second" = "If it does not appear, follow the remote’s instructions to enter pairing mode again; after connecting, press a button other than the voice button to wake it";
+"onboarding.remote.jmgo_pairing.title" = "Connect JMGO Controller";
+"onboarding.remote.jmgo_pairing.first" = "Open System Settings → Bluetooth, then pair and connect JMGO Controller";
+"onboarding.remote.jmgo_pairing.second" = "If it is already paired and sleeping, press OK or any arrow button to wake it";
 "onboarding.remote.connected" = "Selected remote connected";
 "onboarding.remote.connected_detail" = "SayAll has a working connection to the remote";
 "onboarding.remote.hid_connected" = "Physical remote recognized";
@@ -1087,6 +1096,7 @@
 "onboarding.controls.xiaomi.detail" = "Press three different control buttons on the Xiaomi remote, such as an arrow, OK, Back, Home, or volume.";
 "onboarding.controls.siri.detail" = "Press three different control buttons on the Apple Remote, such as an arrow, center, Back, TV, Play, or volume.";
 "onboarding.controls.chromecast.detail" = "Press three different control buttons on Chromecast Voice Remote, such as an arrow, OK, Back, Home, Mute, or volume.";
+"onboarding.controls.jmgo.detail" = "Press three different control buttons on JMGO Controller, such as an arrow, OK, Back, Home, Apps, volume, or Menu.";
 "onboarding.controls.apple_companion.detail" = "Tap three different control buttons in the iPhone or Apple Watch remote, such as an arrow, OK, Back, or volume.";
 "onboarding.controls.web_remote.detail" = "Tap three different control buttons in SayAll, such as an arrow, OK, Back, or volume.";
 "onboarding.controls.mobile_slot" = "Control %@";

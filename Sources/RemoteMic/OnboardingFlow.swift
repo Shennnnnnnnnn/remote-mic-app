@@ -357,6 +357,7 @@ enum OnboardingVoiceBindingPreference: String, Codable {
 enum OnboardingControlSource: String, CaseIterable, Codable, Identifiable {
     case unselected
     case xiaomiRemote = "xiaomi_remote"
+    case jmgoRemote = "jmgo_remote"
     case siriRemote = "siri_remote"
     case chromecastRemote = "chromecast_remote"
     case appleCompanion = "apple_companion"
@@ -371,7 +372,7 @@ enum OnboardingControlSource: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .unselected:
             return []
-        case .xiaomiRemote, .siriRemote:
+        case .xiaomiRemote, .jmgoRemote, .siriRemote:
             return [.hold]
         case .chromecastRemote, .appleCompanion, .webRemote:
             return [.hold, .toggle]
@@ -380,7 +381,7 @@ enum OnboardingControlSource: String, CaseIterable, Codable, Identifiable {
 
     var legacyControlMethod: OnboardingControlMethod {
         switch self {
-        case .xiaomiRemote, .siriRemote, .chromecastRemote:
+        case .xiaomiRemote, .jmgoRemote, .siriRemote, .chromecastRemote:
             return .physicalRemote
         case .appleCompanion:
             return .iPhoneApp
@@ -419,7 +420,7 @@ enum OnboardingControlValidationPolicy {
     ) -> Bool {
         guard step == .controls else { return false }
         switch source {
-        case .xiaomiRemote, .siriRemote, .chromecastRemote, .appleCompanion, .webRemote:
+        case .xiaomiRemote, .jmgoRemote, .siriRemote, .chromecastRemote, .appleCompanion, .webRemote:
             return true
         case .unselected:
             return false
@@ -436,7 +437,7 @@ enum OnboardingSecureInputPolicy {
     ) -> Bool {
         guard step == .remote || step == .controls else { return false }
         switch source {
-        case .xiaomiRemote, .siriRemote, .chromecastRemote:
+        case .xiaomiRemote, .jmgoRemote, .siriRemote, .chromecastRemote:
             return true
         case .appleCompanion, .webRemote, .unselected:
             return false
@@ -522,12 +523,15 @@ enum OnboardingXiaomiRemoteModel: String, Codable, CaseIterable, Identifiable {
 /// 控制设备页实际渲染的实体遥控器卡片。
 enum OnboardingPhysicalRemoteCard: Identifiable, Equatable {
     case xiaomi(OnboardingXiaomiRemoteModel)
+    case jmgo
     case apple(OnboardingAppleRemoteGeneration)
 
     var id: String {
         switch self {
         case let .xiaomi(model):
             return "xiaomi_remote.\(model.rawValue)"
+        case .jmgo:
+            return "jmgo_remote"
         case let .apple(generation):
             return "siri_remote.\(generation.rawValue)"
         }
@@ -537,6 +541,9 @@ enum OnboardingPhysicalRemoteCard: Identifiable, Equatable {
         var cards: [Self] = []
         if availableSources.contains(.xiaomiRemote) {
             cards.append(contentsOf: OnboardingXiaomiRemoteModel.allCases.map(Self.xiaomi))
+        }
+        if availableSources.contains(.jmgoRemote) {
+            cards.append(.jmgo)
         }
         if availableSources.contains(.siriRemote) {
             cards.append(contentsOf: OnboardingAppleRemoteGeneration.displayOrder.map(Self.apple))
@@ -587,7 +594,7 @@ enum OnboardingXiaomiEventPolicy {
         case .unknown?, .none:
             return .pendingIdentity
         case .appleSiriRemoteA2854?, .appleSiriRemoteA2540?,
-             .chromecastVoiceRemote?:
+             .chromecastVoiceRemote?, .jmgoController?:
             return .rejectOtherModel
         }
     }
@@ -649,7 +656,7 @@ enum OnboardingBuildCapabilities {
     static func availableControlSources(
         siriRemoteComponentAvailable: Bool
     ) -> [OnboardingControlSource] {
-        var sources: [OnboardingControlSource] = [.xiaomiRemote]
+        var sources: [OnboardingControlSource] = [.xiaomiRemote, .jmgoRemote]
         #if SAYALL_SIRI_REMOTE_ENABLED
         if siriRemoteComponentAvailable { sources.append(.siriRemote) }
         #endif
@@ -802,6 +809,7 @@ struct OnboardingVoicePairingPlan: Equatable {
 /// 物理遥控器的图片必须跟随用户选择的来源，不能把一张小米图片当成所有硬件的占位图。
 enum OnboardingRemotePhotoKind: Equatable {
     case bundled(resourceName: String)
+    case jmgoRemote
     case siriRemote
     case chromecastRemote
     case placeholder
@@ -825,6 +833,8 @@ enum OnboardingRemotePhotoKind: Equatable {
             }
             return .bundled(resourceName: VoiceRemoteCatalog.photoResource(for: .rc003)
                 ?? "RC003-remote-photo")
+        case .jmgoRemote:
+            return .jmgoRemote
         case .siriRemote:
             return .siriRemote
         case .chromecastRemote:

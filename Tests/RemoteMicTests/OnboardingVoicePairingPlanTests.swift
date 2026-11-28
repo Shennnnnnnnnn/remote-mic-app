@@ -213,8 +213,9 @@ struct OnboardingVoicePairingPlanTests {
     @Test func publicBuildOnlyOffersXiaomiRemote() {
         #if SAYALL_SIRI_REMOTE_ENABLED || SAYALL_CHROMECAST_ENABLED || SAYALL_MAC_REMOTE_ENABLED
         #expect(OnboardingBuildCapabilities.availableControlSources.contains(.xiaomiRemote))
+        #expect(OnboardingBuildCapabilities.availableControlSources.contains(.jmgoRemote))
         #else
-        #expect(OnboardingBuildCapabilities.availableControlSources == [.xiaomiRemote])
+        #expect(OnboardingBuildCapabilities.availableControlSources == [.xiaomiRemote, .jmgoRemote])
         #endif
     }
 }
