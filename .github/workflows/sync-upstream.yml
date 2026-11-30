@@ -42,6 +42,7 @@ jobs:
     outputs:
       changed: ${{ steps.prepare.outputs.changed }}
       matrix: ${{ steps.prepare.outputs.matrix }}
+      artifact_id: ${{ steps.candidates.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -51,6 +52,7 @@ jobs:
         id: prepare
         run: python3 scripts/sync-upstream.py prepare --directory "$RUNNER_TEMP/upstream-sync"
       - name: Retain the exact candidate commits
+        id: candidates
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: upstream-sync-candidates
@@ -91,7 +93,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: upstream-sync-candidates
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/upstream-sync
       - name: Restore exactly the prepared candidate
         env:
@@ -126,9 +129,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: upstream-sync-candidates
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/upstream-sync
       - name: Recheck both remote tips and update them together
         run: python3 scripts/sync-upstream.py publish --directory "$RUNNER_TEMP/upstream-sync"
