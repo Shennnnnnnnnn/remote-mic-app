@@ -71,6 +71,14 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     env:
       SAYALL_PRIVATE_PLATFORM_MODE: public
+      SAYALL_AI_PACKAGE_PATH: ''
+      SAYALL_PRIVATE_ARTIFACT_PACKAGE_PATH: ''
+      SAYALL_PRIVATE_PLATFORM_PACKAGE_PATH: ''
+      SAYALL_CHROMECAST_PACKAGE_PATH: ''
+      SAYALL_COMBINATION_ACTIONS_PATH: ''
+      SAYALL_BUTTON_PROFILES_PACKAGE_PATH: ''
+      SAYALL_MAC_REMOTE_PACKAGE_PATH: ''
+      SAYALL_SIRI_REMOTE_PACKAGE_PATH: ''
       SAYALL_ENABLE_PUBLIC_CHROMECAST: ${{ matrix.chromecast }}
       SAYALL_ENABLE_PRIVATE_SWIFTPM: '0'
       SAYALL_ENABLE_CHROMECAST: '0'
@@ -89,6 +97,10 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: python3 scripts/sync-upstream.py restore --directory "$RUNNER_TEMP/upstream-sync" --target "$TARGET"
+      - name: Ensure the public validation toolchain
+        run: |
+          command -v rg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ripgrep
+          swift --version
       - name: Run the complete public Swift test suite
         run: swift test --disable-keychain
       - name: Build Release for Apple Silicon
