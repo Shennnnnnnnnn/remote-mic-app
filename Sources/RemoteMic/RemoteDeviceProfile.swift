@@ -8,6 +8,8 @@ enum XiaomiRemoteModel: String, Codable, CaseIterable, Identifiable {
     /// Chromecast（Google Chromecast 语音遥控器）。与苹果遥控器同理，case 始终存在以保证
     /// 持久化数据在任何构建里都能解码；只有展示文案受私有包门禁控制。
     case chromecastVoiceRemote = "chromecast_voice_remote"
+    /// 坚果投影遥控器（JMGO Controller，VID 0x0508 / PID 0x0111，公开仓独立适配器）。
+    case jmgoController = "jmgo_controller"
     case unknown
 
     init(from decoder: Decoder) throws {
@@ -37,6 +39,8 @@ enum XiaomiRemoteModel: String, Codable, CaseIterable, Identifiable {
             return "remote.device.model.apple_siri_remote_a2540"
         case .chromecastVoiceRemote:
             return "remote.device.model.chromecast_voice_remote"
+        case .jmgoController:
+            return "remote.device.model.jmgo_controller"
         case .unknown: return "remote.device.model.unknown"
         }
     }
@@ -48,6 +52,7 @@ enum XiaomiRemoteModel: String, Codable, CaseIterable, Identifiable {
         case .appleSiriRemoteA2854: "apple-siri-remote-a2854"
         case .appleSiriRemoteA2540: "apple-siri-remote-a2540"
         case .chromecastVoiceRemote: "chromecast-voice-remote"
+        case .jmgoController: "jmgo-controller"
         case .unknown: nil
         }
     }
@@ -61,10 +66,20 @@ enum XiaomiRemoteModel: String, Codable, CaseIterable, Identifiable {
         self == .chromecastVoiceRemote
     }
 
+    /// 该型号由 JMGO 独立 HID/BLE/SBC 适配器驱动，不走小米 HID/ATVV 发现链路。
+    var isJMGORemote: Bool {
+        self == .jmgoController
+    }
+
     /// 该型号是否由私有包的专用链路驱动（苹果遥控器或 Chromecast）。
     /// 这类型号的档案不得被小米 HID 发现链路当成候选。
     var usesPrivateAdapter: Bool {
         isAppleSiriRemote || isChromecastRemote
+    }
+
+    /// 该型号是否由非小米的独立适配器驱动（苹果遥控器、Chromecast 或 JMGO）。
+    var usesDedicatedAdapter: Bool {
+        usesPrivateAdapter || isJMGORemote
     }
 
     /// 按 DIS 型号串识别型号。规则集中在 `VoiceRemoteCatalog`——这里不再单独写名单。

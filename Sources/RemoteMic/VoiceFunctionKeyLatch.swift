@@ -13,6 +13,8 @@ struct VoiceFunctionKeyLatch {
         case appleRemote
         /// Chromecast 遥控器。与 Siri Remote 独立，两者同时收音时互不影响。
         case chromecast
+        /// JMGO Controller。独立于小米、Siri Remote 与 Chromecast，互不影响。
+        case jmgo
         case mobile
     }
 

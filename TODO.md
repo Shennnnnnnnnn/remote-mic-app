@@ -1,5 +1,7 @@
 # TODO
 
+- [ ] Chromecast 杰理款公开适配：新增显式启用的 BLE ATVV / HID 后端和公开画布；实现与自动化候选已落地，新增 HCI 普通按键通道并恢复 JMGO 适配；2026-11-30 本机 Build 6 + SayAll 虚拟麦克风 + 豆包 Fn 按住模式通过真实语音文字和完整向导，用户确认可用；全部物理键、持续收音、长录音等完整矩阵仍待验证，见 [测试手册](Testing/ChromecastPublicAdapter.md)。
+
 - [ ] 设置页其余提示迁移到统一提示组件
   - 2026-11-11：`NoticeBubble` / `NoticeInline` / `NoticeCenter` 已随 PR #994 进入 `main`；按键页「组合动作不可用」已迁完，形态为 v3 7.3 的内联条（图标 + 标题与说明 + 右侧动作）。
   - 2026-11-11：配置导入与导出结果已迁移。`ConfigurationStatus` 从 `tint` + `systemImage` 改为 `tier: NoticeTier`，显示由一行 caption 换成 `NoticeInline`；设置窗口根 `RemoteMicRootView` 挂上了 `noticeHost()`，气泡从此具备显示条件。

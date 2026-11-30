@@ -82,7 +82,11 @@ struct OnboardingFlowTests {
         let visible = OnboardingControlSourceVisibilityPolicy.visibleSources(
             OnboardingControlSource.allCases
         )
+        #if SAYALL_PUBLIC_CHROMECAST
+        #expect(visible.contains(.chromecastRemote))
+        #else
         #expect(!visible.contains(.chromecastRemote))
+        #endif
         #expect(visible.contains(.xiaomiRemote))
         #expect(visible.contains(.appleCompanion))
         #expect(visible.contains(.webRemote))
@@ -204,8 +208,13 @@ struct OnboardingFlowTests {
         )
         defer { fixture.close() }
         #expect(fixture.settings.onboardingStep == .remoteAvailability)
+        #if SAYALL_PUBLIC_CHROMECAST
+        #expect(fixture.settings.onboardingControlSource == .chromecastRemote)
+        #expect(fixture.probe.actions["control-source.chromecast_remote"] != nil)
+        #else
         #expect(fixture.settings.onboardingControlSource == .unselected)
         #expect(fixture.probe.actions["control-source.chromecast_remote"] == nil)
+        #endif
     }
 
     #if SAYALL_SIRI_REMOTE_ENABLED
@@ -4203,7 +4212,11 @@ struct OnboardingFlowTests {
             invoke("control-source.more", on: remoteSource)
         }
         #expect(!remoteSource.settings.siriRemoteEnabled)
+        #if SAYALL_PUBLIC_CHROMECAST
+        #expect(remoteSource.probe.actions["control-source.chromecast_remote"] != nil)
+        #else
         #expect(remoteSource.probe.actions["control-source.chromecast_remote"] == nil)
+        #endif
         let visibleSources = OnboardingControlSourceVisibilityPolicy.visibleSources(
             OnboardingBuildCapabilities.availableControlSources
         )
@@ -4215,14 +4228,21 @@ struct OnboardingFlowTests {
                 #expect(remoteSource.settings.onboardingControlSource == .xiaomiRemote)
                 #expect(remoteSource.settings.onboardingXiaomiRemoteModel == model)
                 #expect(!remoteSource.settings.siriRemoteEnabled)
+            case .jmgo:
+                #expect(remoteSource.settings.onboardingControlSource == .jmgoRemote)
+                #expect(!remoteSource.settings.siriRemoteEnabled)
             case let .apple(generation):
                 #expect(remoteSource.settings.onboardingControlSource == .siriRemote)
                 #expect(remoteSource.settings.onboardingAppleRemoteGeneration == generation)
                 #expect(remoteSource.settings.siriRemoteEnabled)
+            #if SAYALL_PUBLIC_CHROMECAST
+            case .chromecast:
+                #expect(remoteSource.settings.onboardingControlSource == .chromecastRemote)
+            #endif
             }
         }
         for source in visibleSources where source != .siriRemote {
-            guard source != .xiaomiRemote else { continue }
+            guard source != .xiaomiRemote && source != .jmgoRemote else { continue }
             let id = "control-source.\(source.rawValue)"
             invoke(id, on: remoteSource)
             #expect(remoteSource.settings.onboardingControlSource == source)

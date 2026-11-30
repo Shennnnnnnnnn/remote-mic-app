@@ -32,6 +32,7 @@ SAYALL_SIRI_REMOTE_PACKAGE_PATH="${SAYALL_SIRI_REMOTE_PACKAGE_PATH:-}"
 SAYALL_CHROMECAST_PACKAGE_PATH="${SAYALL_CHROMECAST_PACKAGE_PATH:-}"
 SAYALL_SIRI_REMOTE_INCLUDED=false
 SAYALL_CHROMECAST_INCLUDED=false
+SAYALL_PUBLIC_CHROMECAST_INCLUDED=false
 SAYALL_MAC_REMOTE_INCLUDED=false
 SAYALL_DIAGNOSTIC_PUBLIC_KEY_BASE64="${SAYALL_DIAGNOSTIC_PUBLIC_KEY_BASE64:-}"
 SAYALL_CLIENT_PROOF_KEY="${SAYALL_CLIENT_PROOF_KEY:-}"
@@ -365,6 +366,9 @@ elif [[ -n "$SAYALL_CHROMECAST_PACKAGE_PATH" ]]; then
       exit 1
     fi
   done
+elif [[ "${SAYALL_ENABLE_PUBLIC_CHROMECAST:-0}" == "1" && "$SAYALL_PRIVATE_PLATFORM_MODE" == "public" ]]; then
+  SAYALL_CHROMECAST_INCLUDED=true
+  SAYALL_PUBLIC_CHROMECAST_INCLUDED=true
 elif [[ "$SAYALL_CHROMECAST_INCLUDED" != "true" ]]; then
   SAYALL_CHROMECAST_INCLUDED=false
 fi
@@ -623,7 +627,7 @@ if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
     SIRI_REMOTE_RESOURCE_BUNDLE="$BIN_DIR/SayAllSiriRemote_SayAllSiriRemote.bundle"
   fi
 fi
-if [[ "$SAYALL_CHROMECAST_INCLUDED" == "true" ]]; then
+if [[ "$SAYALL_CHROMECAST_INCLUDED" == "true" && "$SAYALL_PUBLIC_CHROMECAST_INCLUDED" != "true" ]]; then
   if [[ "$SAYALL_PRIVATE_ARTIFACT_INCLUDED" != "true" ]]; then
     CHROMECAST_RESOURCE_BUNDLE="$BIN_DIR/SayAllChromecast_SayAllChromecast.bundle"
   fi
@@ -688,7 +692,7 @@ if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
   ditto --norsrc --noextattr --noqtn --noacl \
     "$SIRI_REMOTE_RESOURCE_BUNDLE" "$APP_DIR/Contents/Resources/SayAllSiriRemote_SayAllSiriRemote.bundle"
 fi
-if [[ "$SAYALL_CHROMECAST_INCLUDED" == "true" ]]; then
+if [[ "$SAYALL_CHROMECAST_INCLUDED" == "true" && "$SAYALL_PUBLIC_CHROMECAST_INCLUDED" != "true" ]]; then
   if [[ ! -d "$CHROMECAST_RESOURCE_BUNDLE" ]]; then
     print -u2 "SayAllChromecast resource bundle is missing from the Swift build"
     exit 1
@@ -775,6 +779,9 @@ if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
     '{"com.hd838a.SayAll.AppleRemoteHCIService":"identifier \"com.hd838a.SayAll.AppleRemoteHCIService\" and anchor apple generic and certificate leaf[subject.OU] = \"L3QHLDRPAY\""}' \
     "$APP_DIR/Contents/Info.plist"
 fi
+plutil -remove SayAllPublicChromecastIncluded "$APP_DIR/Contents/Info.plist" 2>/dev/null || true
+plutil -insert SayAllPublicChromecastIncluded -bool "$SAYALL_PUBLIC_CHROMECAST_INCLUDED" \
+  "$APP_DIR/Contents/Info.plist"
 plutil -remove SayAllChromecastIncluded "$APP_DIR/Contents/Info.plist" 2>/dev/null || true
 plutil -insert SayAllChromecastIncluded -bool "$SAYALL_CHROMECAST_INCLUDED" \
   "$APP_DIR/Contents/Info.plist"

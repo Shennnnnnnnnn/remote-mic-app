@@ -2,6 +2,15 @@
 
 > 执行本手册或修改 Onboarding 前，先完整阅读跨平台产品规范 [`feature/first-run-onboarding/PRODUCT_SPEC.md`](../feature/first-run-onboarding/PRODUCT_SPEC.md) 和 [macOS 平台适配](../feature/first-run-onboarding/platform-macos.md)。未来 Windows 测试应从同一产品规范出发，并使用 [Windows 平台适配](../feature/first-run-onboarding/platform-windows.md) 建立独立测试手册。
 
+## JMGO 恢复与公开 Chromecast 本机验收（2026-11-30）
+
+适用分支：`feat/jmgo-chromecast-adapter`，本地公开 Build 6。影响分类为控制来源、连接与普通按键能力、来源隔离和图样变化；未降低真实音频与文字完成门槛。
+
+- 自动化：组合回归 1808 项、131 个测试套件通过，包含 JMGO 与 Chromecast 向导来源隔离；长耗时发布控制面 fixture 未重跑。
+- 构建与生产窗口：Release 构建、签名、包校验通过；中文浅色窗口确认同时显示 JMGO 与公开 Chromecast 入口，Chromecast 图样按实物修正。完整中英文浅深色生产截图矩阵仍待验收。
+- 真实流程：macOS 27.2、杰理款 BLE Chromecast、已开启系统 HCI 采集、已补装 SayAll 虚拟麦克风。豆包设置为 Fn 按住说话、麦克风 SayAll、全局唤起语音持续模式，SayAll 同样选择按住说话。仅修正 SayAll 的按住/按一次配置后，attempt 4 的语音文字门禁于 06:18:55 UTC 通过，随后普通按键体验和完成页通过；用户于北京时间 14:20 确认可正常使用。
+- 回归边界：JMGO 本轮恢复代码和自动化接线，未重新完成 JMGO 实机全流程；Chromecast 的全部按键、按一次模式、长录音、重连和其他工具仍待专项验收。细节见 [Chromecast 手册](ChromecastPublicAdapter.md)、[JMGO 手册](JMGOController.md) 和 [现场记录](../Bugs/2026-11-30-chromecast-public-buttons-and-jmgo-build.md)。
+
 ## 连接页右栏去重、遥控器放大、配对动画与文案收紧（2026-11-20）
 
 适用版本为包含本修改的 `main` 或对应候选；验证分支为 `codex/onboarding-remote-pairing-animation-ui-20261121`。影响分类为局部 UI 与文案变化：连接页右栏移除与左栏重复的连接检查面板；小米实体遥控器图在 `1020 × 772` 窗口内由 `190 × 285 pt` 放大到 `300 × 450 pt`，苹果遥控器图由 `1.8× / 190 × 360 pt` 放大到 `2.5× / 300 × 450 pt`；小米遥控器尚未连接时 Home 与 Menu 同步呼吸，苹果遥控器尚未连接时返回与音量加同步呼吸；连接页文案去掉末尾句号。步骤顺序、连接判定、普通按键门禁、音频、持久化和语音键生命周期均不变。

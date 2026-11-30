@@ -910,7 +910,7 @@ struct OnboardingView: View {
 
     private var availablePhysicalControlSources: [OnboardingControlSource] {
         visibleControlSources.filter {
-            [.xiaomiRemote, .siriRemote].contains($0)
+            [.xiaomiRemote, .jmgoRemote, .siriRemote].contains($0)
         }
     }
 
@@ -924,16 +924,28 @@ struct OnboardingView: View {
         case let .xiaomi(model):
             isSelected = settings.onboardingControlSource == .xiaomiRemote &&
                 settings.onboardingXiaomiRemoteModel == model
+        case .jmgo:
+            isSelected = settings.onboardingControlSource == .jmgoRemote
         case let .apple(generation):
             isSelected = settings.onboardingControlSource == .siriRemote &&
                 settings.onboardingAppleRemoteGeneration == generation
+        #if SAYALL_PUBLIC_CHROMECAST
+        case .chromecast:
+            isSelected = settings.onboardingControlSource == .chromecastRemote
+        #endif
         }
         return onboardingActionButton(id: actionID) {
             switch card {
             case let .xiaomi(model):
                 selectXiaomiRemote(model)
+            case .jmgo:
+                selectControlSource(.jmgoRemote)
             case let .apple(generation):
                 selectAppleRemote(generation)
+            #if SAYALL_PUBLIC_CHROMECAST
+            case .chromecast:
+                selectControlSource(.chromecastRemote)
+            #endif
             }
         } label: {
             HStack(alignment: .center, spacing: 11) {
@@ -986,14 +998,22 @@ struct OnboardingView: View {
     private func physicalCardTitleKey(_ card: OnboardingPhysicalRemoteCard) -> String {
         switch card {
         case let .xiaomi(model): return model.titleKey
+        case .jmgo: return OnboardingControlSource.jmgoRemote.titleKey
         case let .apple(generation): return generation.titleKey
+        #if SAYALL_PUBLIC_CHROMECAST
+        case .chromecast: return OnboardingControlSource.chromecastRemote.titleKey
+        #endif
         }
     }
 
     private func physicalCardDetailKey(_ card: OnboardingPhysicalRemoteCard) -> String {
         switch card {
         case let .xiaomi(model): return model.detailKey
+        case .jmgo: return OnboardingControlSource.jmgoRemote.detailKey
         case .apple: return OnboardingControlSource.siriRemote.detailKey
+        #if SAYALL_PUBLIC_CHROMECAST
+        case .chromecast: return OnboardingControlSource.chromecastRemote.detailKey
+        #endif
         }
     }
 
@@ -1003,6 +1023,12 @@ struct OnboardingView: View {
         compact: Bool
     ) -> some View {
         switch card {
+        #if SAYALL_PUBLIC_CHROMECAST
+        case .chromecast:
+            ChromecastRemoteIllustration()
+                .frame(width: compact ? 19 : 23, height: compact ? 60 : 72)
+                .frame(width: compact ? 36 : 42, height: compact ? 60 : 72)
+        #endif
         case let .xiaomi(model):
             let photoKind = OnboardingRemotePhotoKind.resolve(
                 source: .xiaomiRemote,
@@ -1023,6 +1049,9 @@ struct OnboardingView: View {
                     .frame(width: compact ? 34 : 40, height: compact ? 34 : 40)
                     .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
             }
+        case .jmgo:
+            JMGORemoteGraphic()
+                .frame(width: compact ? 36 : 42, height: compact ? 60 : 72)
         case .apple:
             #if SAYALL_SIRI_REMOTE_ENABLED && canImport(SayAllSiriRemote)
             SiriRemoteConnectionPhoto()
@@ -1138,6 +1167,9 @@ struct OnboardingView: View {
                     .frame(width: emphasized ? 40 : 34, height: emphasized ? 40 : 34)
                     .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
             }
+        case .jmgoRemote:
+            JMGORemoteGraphic()
+                .frame(width: emphasized ? 42 : 34, height: emphasized ? 72 : 52)
         case .siriRemote:
             #if SAYALL_SIRI_REMOTE_ENABLED && canImport(SayAllSiriRemote)
             SiriRemoteConnectionPhoto()
@@ -1885,6 +1917,7 @@ struct OnboardingView: View {
                 compact: true
             )
 
+
             if shouldShowSecureInputWarning {
                 secureInputWarningCard
             }
@@ -1944,6 +1977,10 @@ struct OnboardingView: View {
     }
 
     private var physicalRemoteButtonStatusDetail: String {
+        if settings.onboardingControlSource == .chromecastRemote,
+           model.onboardingButtonStatus(for: .chromecastRemote).key == "chromecast.buttons.component_required" {
+            return localization.text("chromecast.buttons.component_required.detail")
+        }
         let instructionKey = remoteInputDiagnostic.shouldShowVoiceButtonCorrection
             ? "onboarding.remote.voice_button_mistake.detail"
             : observedRemoteButtons.isEmpty
@@ -1953,7 +1990,7 @@ struct OnboardingView: View {
     }
 
     private var effectiveHIDStatus: LocalizedMessage {
-        hidStatusOverride ?? model.hidStatus
+        hidStatusOverride ?? model.onboardingButtonStatus(for: settings.onboardingControlSource)
     }
 
     private var hidBusyWarning: OnboardingHIDBusyWarning? {
@@ -2652,6 +2689,14 @@ struct OnboardingView: View {
                     "onboarding.remote.siri_pairing.step5",
                 ]
             )
+        case .jmgoRemote:
+            return PhysicalRemotePairingGuide(
+                title: "onboarding.remote.jmgo_pairing.title",
+                steps: [
+                    "onboarding.remote.jmgo_pairing.first",
+                    "onboarding.remote.jmgo_pairing.second",
+                ]
+            )
         case .chromecastRemote:
             return PhysicalRemotePairingGuide(
                 title: "onboarding.remote.chromecast_pairing.title",
@@ -2689,6 +2734,8 @@ struct OnboardingView: View {
         switch source {
         case .xiaomiRemote:
             return "onboarding.controls.xiaomi.detail"
+        case .jmgoRemote:
+            return "onboarding.controls.jmgo.detail"
         case .siriRemote:
             return "onboarding.controls.siri.detail"
         case .chromecastRemote:
@@ -2712,6 +2759,8 @@ struct OnboardingView: View {
         switch source {
         case .xiaomiRemote:
             return RemoteButton.xiaomiCases
+        case .jmgoRemote:
+            return RemoteButton.jmgoCases
         case .siriRemote:
             return [
                 .power, .up, .left, .ok, .right, .down,
@@ -2885,7 +2934,7 @@ struct OnboardingView: View {
 
     static func remoteNotFoundRecoveryDetailKey(for source: OnboardingControlSource) -> String {
         switch source {
-        case .xiaomiRemote, .siriRemote, .chromecastRemote:
+        case .xiaomiRemote, .jmgoRemote, .siriRemote, .chromecastRemote:
             return "onboarding.recovery.remote.not_found.physical_detail"
         case .appleCompanion:
             return "onboarding.recovery.remote.not_found.apple_companion_detail"
@@ -2987,7 +3036,7 @@ struct OnboardingView: View {
     @ViewBuilder
     private var selectedControlSourceIllustration: some View {
         switch settings.onboardingControlSource {
-        case .xiaomiRemote, .siriRemote, .chromecastRemote:
+        case .xiaomiRemote, .jmgoRemote, .siriRemote, .chromecastRemote:
             remoteIllustration
         case .appleCompanion, .webRemote:
             controlMethodIllustration
@@ -3021,6 +3070,12 @@ struct OnboardingView: View {
             } else {
                 remotePhotoPlaceholder
             }
+        case .jmgoRemote:
+            JMGORemoteGraphic()
+                .frame(
+                    width: settings.onboardingStep == .remote ? 260 : 190,
+                    height: settings.onboardingStep == .remote ? 440 : 360
+                )
         case .siriRemote:
             #if SAYALL_SIRI_REMOTE_ENABLED && canImport(SayAllSiriRemote)
             SiriRemoteConnectionPhoto()
@@ -3038,7 +3093,7 @@ struct OnboardingView: View {
             remotePhotoPlaceholder
             #endif
         case .chromecastRemote:
-            #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
+            #if (SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)) || SAYALL_PUBLIC_CHROMECAST
             ChromecastConnectionPhoto()
                 .scaleEffect(1.8)
                 .frame(width: 190, height: 360)
@@ -4041,6 +4096,7 @@ struct OnboardingView: View {
     private func controlSourceIcon(_ source: OnboardingControlSource) -> String {
         switch source {
         case .xiaomiRemote: return "appletvremote.gen4.fill"
+        case .jmgoRemote: return "appletvremote.gen4.fill"
         case .siriRemote: return "appletvremote.gen4.fill"
         case .chromecastRemote: return "tv.and.hifispeaker.fill"
         case .appleCompanion: return "iphone.and.arrow.forward"
@@ -4527,7 +4583,7 @@ struct OnboardingView: View {
         AppLogger.shared.write("ONBOARDING SECURE_INPUT phase=recovery_requested")
         secureInputWaitStartedAtUptime = ProcessInfo.processInfo.systemUptime
         switch settings.onboardingControlSource {
-        case .xiaomiRemote, .siriRemote:
+        case .xiaomiRemote, .jmgoRemote, .siriRemote:
             model.applyHIDSettings()
         case .chromecastRemote:
             prepareSelectedControlConnection()
@@ -4601,7 +4657,8 @@ struct OnboardingView: View {
                 return
             }
         }
-        if settings.onboardingControlSource == .chromecastRemote {
+        if settings.onboardingControlSource == .chromecastRemote,
+           !visibleControlSources.contains(.chromecastRemote) {
             selectControlSource(.unselected)
             settings.setOnboardingStep(.remoteAvailability)
             return
@@ -4783,7 +4840,7 @@ struct OnboardingView: View {
         case .siriRemote:
             model.enableSiriRemoteForOnboarding()
             prepareSelectedControlConnection()
-        case .xiaomiRemote, .chromecastRemote, .unselected:
+        case .xiaomiRemote, .jmgoRemote, .chromecastRemote, .unselected:
             prepareSelectedControlConnection()
         }
     }
@@ -5173,7 +5230,7 @@ struct OnboardingView: View {
             context: diagnosticContext,
             voiceAttempt: diagnosticVoiceAttempt,
             bluetoothStatus: model.connectionStatus.key,
-            buttonStatus: model.hidStatus.key,
+            buttonStatus: model.onboardingButtonStatus(for: settings.onboardingControlSource).key,
             audioStatus: model.audioStatus.key,
             events: settings.firstUseEvents,
             appLanguage: localization.locale.identifier,
@@ -5322,6 +5379,8 @@ struct OnboardingView: View {
         switch settings.onboardingControlSource {
         case .xiaomiRemote:
             prepareSelectedXiaomiRemoteConnection()
+        case .jmgoRemote:
+            model.prepareJMGORemoteForOnboarding()
         case .siriRemote:
             model.applyHIDSettings()
         case .chromecastRemote:
@@ -5372,17 +5431,25 @@ struct OnboardingView: View {
         suppressConnectedPhysicalRemoteAutoRouteOnce = false
         guard !suppressForUserBack,
               settings.onboardingStep == .remoteAvailability,
-              settings.onboardingControlSource == .unselected,
-              model.isOnboardingControlSourceConnected(.xiaomiRemote),
-              let connectedModel = preferredConnectedXiaomiModel else { return }
-        // Keep the control-device page visible so the user can see and confirm the
-        // selected hardware; an existing connection only preselects the card.
-        settings.setOnboardingXiaomiRemoteModel(connectedModel)
-        selectControlSource(.xiaomiRemote)
-        AppLogger.shared.write(
-            "ONBOARDING CONTROL_SOURCE preselected=xiaomi_remote " +
-                "model=\(connectedModel.rawValue) reason=connected_physical_remote"
-        )
+              settings.onboardingControlSource == .unselected else { return }
+        if model.isOnboardingControlSourceConnected(.xiaomiRemote),
+           let connectedModel = preferredConnectedXiaomiModel {
+            // Keep the control-device page visible so the user can see and confirm the
+            // selected hardware; an existing connection only preselects the card.
+            settings.setOnboardingXiaomiRemoteModel(connectedModel)
+            selectControlSource(.xiaomiRemote)
+            AppLogger.shared.write(
+                "ONBOARDING CONTROL_SOURCE preselected=xiaomi_remote " +
+                    "model=\(connectedModel.rawValue) reason=connected_physical_remote"
+            )
+            return
+        }
+        if model.isOnboardingControlSourceConnected(.jmgoRemote) {
+            selectControlSource(.jmgoRemote)
+            AppLogger.shared.write(
+                "ONBOARDING CONTROL_SOURCE preselected=jmgo_remote reason=connected_physical_remote"
+            )
+        }
     }
 
     private var preferredConnectedXiaomiModel: OnboardingXiaomiRemoteModel? {
@@ -5420,7 +5487,7 @@ struct OnboardingView: View {
                   let activeProfileID = model.activePhysicalVoiceProfileID
             else { return false }
             return activeProfileID == settings.selectedRemoteProfileID
-        case .siriRemote, .chromecastRemote:
+        case .siriRemote, .chromecastRemote, .jmgoRemote:
             return source == .bluetoothRemote &&
                 (model.activePhysicalVoiceControlSource == settings.onboardingControlSource ||
                     selectedPhysicalRemoteProfileMatchesSource)
@@ -5438,7 +5505,7 @@ struct OnboardingView: View {
         switch settings.onboardingControlSource {
         case .xiaomiRemote:
             guard let selectedModel = settings.onboardingXiaomiRemoteModel else {
-                return !profileModel.usesPrivateAdapter
+                return !profileModel.usesPrivateAdapter && !profileModel.isJMGORemote
             }
             return profileModel == selectedModel.model
         case .siriRemote:
@@ -5447,6 +5514,8 @@ struct OnboardingView: View {
             return profileModel == generation.model
         case .chromecastRemote:
             return profileModel.isChromecastRemote
+        case .jmgoRemote:
+            return profileModel.isJMGORemote
         case .appleCompanion, .webRemote, .unselected:
             return false
         }

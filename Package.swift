@@ -243,10 +243,15 @@ if buttonProfilesTestAccessEnabled && privateArtifactsAvailable {
     fatalError("free button profile test access excludes private membership artifacts")
 }
 let chromecastEnabled = privateChromecastEnabled || !(chromecastPackagePath ?? "").isEmpty
+// Local public adapter is opt-in and never shadows an integrated private backend.
+let publicChromecastEnabled = ProcessInfo.processInfo.environment["SAYALL_ENABLE_PUBLIC_CHROMECAST"] == "1"
+    && !chromecastEnabled && !privateArtifactsAvailable && !privateSwiftPMEnabled
+
 let macOSPlatform: SupportedPlatform = ProcessInfo.processInfo.environment["RELEASE_VARIANT"] == "intel"
     ? .macOS(.v13)
     : .macOS(.v14)
 var remoteMicSwiftSettings: [SwiftSetting] = []
+if publicChromecastEnabled { remoteMicSwiftSettings.append(.define("SAYALL_PUBLIC_CHROMECAST")) }
 // Match the existing optional-interface probes: old private packages keep their
 // original initializer, while source and binary packages exposing this API share the host poll.
 let siriPermissionMonitorAvailable = [
@@ -329,7 +334,7 @@ if profilesAuthorizedAccessAvailable {
 if siriRemoteEnabled {
     remoteMicSwiftSettings.append(.define("SAYALL_SIRI_REMOTE_ENABLED"))
 }
-if chromecastEnabled {
+if chromecastEnabled || publicChromecastEnabled {
     remoteMicSwiftSettings.append(.define("SAYALL_CHROMECAST_ENABLED"))
 }
 if macRemoteEnabled {
@@ -465,6 +470,7 @@ var remoteMicLinkerSettings: [LinkerSetting] = []
 if privateArtifactsAvailable { remoteMicLinkerSettings.append(.unsafeFlags(["-Xlinker", "-ObjC"])) }
 
 var remoteMicTestSwiftSettings: [SwiftSetting] = []
+if publicChromecastEnabled { remoteMicTestSwiftSettings.append(.define("SAYALL_PUBLIC_CHROMECAST")) }
 if profileAutosaveAvailable { remoteMicTestSwiftSettings.append(.define("SAYALL_BUTTON_PROFILE_AUTOSAVE")) }
 if buttonHoldModesAvailable { remoteMicTestSwiftSettings.append(.define("SAYALL_BUTTON_HOLD_MODES")) }
 if directionalProfileHoldAvailable {
@@ -491,7 +497,7 @@ if buttonProfilesTestAccessEnabled {
 if siriRemoteEnabled {
     remoteMicTestSwiftSettings.append(.define("SAYALL_SIRI_REMOTE_ENABLED"))
 }
-if chromecastEnabled {
+if chromecastEnabled || publicChromecastEnabled {
     remoteMicTestSwiftSettings.append(.define("SAYALL_CHROMECAST_ENABLED"))
 }
 if macRemoteEnabled {

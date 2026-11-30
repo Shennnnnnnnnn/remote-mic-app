@@ -61,6 +61,7 @@
 "connection.status.connected_to_device" = "小米遥控器已连接";
 "connection.status.apple_remote_connected" = "苹果遥控器已连接";
 "connection.status.chromecast_connected" = "Chromecast 遥控器已连接";
+"connection.status.jmgo_connected" = "坚果遥控器已连接";
 "connection.status.reconnecting" = "连接断开，准备重连";
 "connection.error.voice_service_timeout" = "遥控器语音服务初始化超时";
 "connection.error.invalid_voice_response" = "遥控器返回了无效的语音能力响应";
@@ -105,6 +106,8 @@
 "remote.button.full.netflix" = "Netflix 键";
 "remote.button.full.input" = "信源键";
 "remote.button.short.input" = "信源";
+"remote.button.full.apps" = "应用键";
+"remote.button.short.apps" = "应用";
 "siri_remote.mapping.voice.title" = "Siri 语音键";
 "siri_remote.mapping.voice.fixed" = "固定语音输入";
 "siri_remote.mapping.voice.detail" = "按住 Siri 键，直接使用遥控器麦克风传输语音；该键不能作为普通按键重新配置。";
@@ -379,6 +382,7 @@
 "remote.device.model.apple_siri_remote_a2854" = "苹果遥控器 Type-C";
 "remote.device.model.apple_siri_remote_a2540" = "苹果遥控器 Lightning";
 "remote.device.model.chromecast_voice_remote" = "Chromecast 遥控器";
+"remote.device.model.jmgo_controller" = "坚果遥控器";
 "remote.device.model.unknown" = "未识别的遥控器";
 "remote.device.custom_name" = "自定义名称";
 "remote.device.bind_button" = "绑定普通按键";
@@ -943,6 +947,8 @@
 "onboarding.control_source.apple_remote.generation_7.title" = "苹果遥控器 Type-C";
 "onboarding.control_source.chromecast_remote.title" = "Chromecast 语音遥控器";
 "onboarding.control_source.chromecast_remote.detail" = "支持按住说话或按一次说话。";
+"onboarding.control_source.jmgo_remote.title" = "坚果遥控器";
+"onboarding.control_source.jmgo_remote.detail" = "实体语音键，按住说话、松开结束。";
 "onboarding.control_source.apple_companion.title" = "iOS / watchOS App";
 "onboarding.control_source.apple_companion.detail" = "iPhone 和 Watch 均支持两种说话方式。";
 "onboarding.apple_companion.title" = "连接 iPhone 或 Apple Watch";
@@ -1016,6 +1022,9 @@
 "onboarding.remote.chromecast_pairing.title" = "首次连接 Chromecast 语音遥控器";
 "onboarding.remote.chromecast_pairing.first" = "打开“系统设置 → 蓝牙”，让遥控器靠近 Mac 并保持唤醒";
 "onboarding.remote.chromecast_pairing.second" = "如果没有出现，请按遥控器说明重新进入配对模式；连接后按一个普通按键唤醒";
+"onboarding.remote.jmgo_pairing.title" = "连接坚果遥控器（JMGO Controller）";
+"onboarding.remote.jmgo_pairing.first" = "打开“系统设置 → 蓝牙”，配对并连接 JMGO Controller";
+"onboarding.remote.jmgo_pairing.second" = "已配对但未响应时，短按遥控器圆盘中间的确定键或方向键唤醒即可";
 "onboarding.remote.connected" = "所选遥控器已连接";
 "onboarding.remote.connected_detail" = "无线麦 SayAll 已与遥控器建立可用连接";
 "onboarding.remote.hid_connected" = "已识别实体遥控器";
@@ -1093,6 +1102,7 @@
 "onboarding.controls.xiaomi.detail" = "在小米遥控器上连续按下三个不同的普通按键，例如方向、确定、返回、主页或音量。";
 "onboarding.controls.siri.detail" = "在苹果遥控器上连续按下三个不同的普通按键，例如方向、中心、返回、TV、播放或音量。";
 "onboarding.controls.chromecast.detail" = "在 Chromecast 遥控器上连续按下三个不同的普通按键，例如方向、确定、返回、主页、静音或音量。";
+"onboarding.controls.jmgo.detail" = "在坚果遥控器上连续按下三个不同的普通按键，例如方向、确定、返回、主页、应用、音量或菜单。";
 "onboarding.controls.apple_companion.detail" = "在 iPhone 或 Apple Watch 遥控器中点按三个不同的普通控制，例如方向、确定、返回或音量。";
 "onboarding.controls.web_remote.detail" = "在无线麦 SayAll 中点按三个不同的普通控制，例如方向、确定、返回或音量。";
 "onboarding.controls.mobile_slot" = "第 %@ 个不同控制";
@@ -1721,3 +1731,10 @@
 "voice_silence_notice.title" = "还在录音";
 
 "voice_silence_notice.text" = "已经 %d 秒没有声音。按一次语音键结束。";
+
+// Public Chromecast button component
+"chromecast.buttons.component_required" = "需要开启蓝牙采集";
+"chromecast.buttons.component_required.detail" = "这台遥控器的普通按键需要蓝牙采集通道。开启后请重新连接。";
+"chromecast.buttons.preparing" = "正在准备按键连接";
+"chromecast.buttons.ready" = "按键连接已就绪";
+"chromecast.buttons.unavailable" = "暂时无法接收按键，请重新连接";

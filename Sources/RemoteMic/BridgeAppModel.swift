@@ -795,8 +795,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 guard let model = settings.remoteDeviceProfiles.first(where: {
                     $0.id == profileID
                 })?.model else { return false }
-                return !model.usesPrivateAdapter
+                return !model.usesPrivateAdapter && !model.isJMGORemote
             }
+        case .jmgoRemote:
+            return !connectedJMGORemoteProfileIDs.isEmpty
         case .siriRemote:
             return !connectedAppleRemoteProfileIDs.isEmpty
         case .chromecastRemote:
@@ -846,6 +848,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if bluetoothVoiceActive { return .xiaomiRemote }
         if !appleRemoteVoiceDevices.isEmpty || appleRemoteVoiceStopping { return .siriRemote }
         if chromecastVoiceActive || chromecastVoiceStopping { return .chromecastRemote }
+        if jmgoVoiceActive || jmgoVoiceStopping { return .jmgoRemote }
         return nil
     }
 
@@ -923,6 +926,38 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         family: "chromecast", mappings: [], recoveryKey: "sayall.native-key-mapping-recovery.chromecast.v1",
         serviceProvider: { RemoteVoiceFunctionMapper.systemServices(vendor: 0x18d1, products: ChromecastFeatureIntegration.nativeInputProductIDs) }
     )
+    private let jmgoNativeKeyMapper = RemoteNativeKeyMapper(
+        family: "jmgo",
+        mappings: JMGORemoteDeviceMatch.nativeSuppressionMappings,
+        recoveryKey: "sayall.native-key-mapping-recovery.jmgo.v1",
+        serviceProvider: {
+            RemoteVoiceFunctionMapper.systemServices(
+                vendor: JMGORemoteDeviceMatch.vendorID,
+                products: [JMGORemoteDeviceMatch.productID]
+            )
+        }
+    )
+    private let jmgoHIDAdapter = JMGORemoteHIDAdapter()
+    private let jmgoBluetoothClient = JMGOBluetoothClient()
+    private let jmgoAudioClient = JMGORemoteAudioClient()
+    private let jmgoAppSwitcher = ChromecastAppSwitcher(logScope: "JMGO REMOTE")
+    @Published private(set) var isJMGOVoiceActive = false
+    private var jmgoAudioReadiness: JMGORemoteAudioClient.StreamReadiness = .stopped
+    private var jmgoProfileIDs: [RemoteHardwareDeviceIdentity: UUID] = [:]
+    private var connectedJMGORemoteProfileIDs = Set<UUID>()
+    private var jmgoPressedButtons = Set<RemoteButton>()
+    private var jmgoVoiceDevice: RemoteHardwareDeviceIdentity?
+    private var jmgoVoiceActive = false
+    private var jmgoVoiceStopping = false
+    private var jmgoVoiceStopOperation: UInt64 = 0
+    private var jmgoVoiceOperationCounter: UInt64 = 0
+    private var activeJMGOVoiceOperationID: String?
+    private var activeJMGOVoiceStartedAt: Date?
+    private var jmgoAudioBatchCount = 0
+    private var jmgoAudioSampleCount = 0
+    private var jmgoAudioEnqueueFailureCount = 0
+    private var loggedJMGOAudioDevice = false
+    private var jmgoFnTapReleaseWorkItem: DispatchWorkItem?
     private lazy var preferredInputSourceMonitor = PreferredInputSourceMonitor(
         voiceTool: { [weak self] in
             self?.settings.onboardingVoiceTool ?? .unselected
@@ -1798,6 +1833,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self?.receivePhoneAudio(samples, source: .web)
             }
         }
+        configureJMGORemoteCallbacks()
         transcriptHistoryToggleCancellable = settings.$localTranscriptHistoryEnabled
             .removeDuplicates()
             .sink { [weak self] isEnabled in
@@ -1828,6 +1864,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             siriRemoteFeature.start()
         }
 #endif
+        jmgoHIDAdapter.start()
+        jmgoBluetoothClient.start()
         applyHIDSettings()
         refreshRemoteDeviceNames(reason: .startup)
         macMicrophoneHotKey.onPress = { [weak self] in self?.toggleMacMicrophone(from: .shortcut) }
@@ -1848,6 +1886,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self.discoveryHIDMonitor?.cancelConfiguredInteractions(reason: "environment_changed")
                 if event.name != NSWorkspace.didActivateApplicationNotification {
                     self.chromecastAppSwitcher.cancel(reason: "environment_changed")
+                    self.jmgoAppSwitcher.cancel(reason: "environment_changed")
                 }
             })
         }
@@ -1951,6 +1990,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         chromecastFeature.stop()
         chromecastStatus = .disabled
 #endif
+        stopJMGORemote(reason: "app_stop")
         bluetoothBridges.removeAll()
         bluetoothBridgeStates.removeAll()
         discoveryBluetoothBridge = nil
@@ -2463,6 +2503,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             openRemoteBluetoothSettings()
             return
         }
+        if profile.model.isJMGORemote {
+            jmgoBluetoothClient.refreshConnectionIfNeeded()
+            openRemoteBluetoothSettings()
+            return
+        }
         guard bluetoothConnectionBlock == nil, let identifier = profile.bluetoothIdentifier else { return }
         connectBluetoothIdentifier(identifier, manual: true)
     }
@@ -2474,7 +2519,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     }
 
     func canConnectRemoteProfile(_ profileID: UUID) -> Bool {
-        if settings.remoteDeviceProfiles.first(where: { $0.id == profileID })?.model.usesPrivateAdapter == true { return true }
+        if settings.remoteDeviceProfiles.first(where: { $0.id == profileID })?.model.usesDedicatedAdapter == true { return true }
         guard bluetoothConnectionBlock == nil else { return false }
         guard let identifier = settings.remoteDeviceProfiles.first(where: { $0.id == profileID })?.bluetoothIdentifier,
               let availableAt = bluetoothBridges[identifier]?.manualRecoveryAvailableAt
@@ -2494,7 +2539,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     func refreshVoiceKeyCompatibilityWarning() {
         let warning = Self.voiceKeyCompatibilityWarning(
             remoteConnected: isConnected,
-            usesPrivateAdapter: settings.selectedRemoteProfile?.model.usesPrivateAdapter == true,
+            usesPrivateAdapter: settings.selectedRemoteProfile?.model.usesDedicatedAdapter == true,
             customMappingEnabled: settings.customMappingEnabled,
             hidStatusKey: hidStatus.key,
             voiceShortcutStatusKey: voiceShortcutStatus.key,
@@ -4068,9 +4113,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if !settings.customMappingEnabled || !permissionSnapshot.accessibilityGranted ||
             !permissionSnapshot.inputMonitoringGranted {
             chromecastAppSwitcher.cancel(reason: "mapping_or_permission_unavailable")
+            jmgoAppSwitcher.cancel(reason: "mapping_or_permission_unavailable")
             remoteNativeKeyMapper.restore()
             siriNativeKeyMapper.restore()
             chromecastNativeKeyMapper.restore()
+            jmgoNativeKeyMapper.restore()
+        } else if !connectedJMGORemoteProfileIDs.isEmpty {
+            _ = jmgoNativeKeyMapper.prepare()
         }
         if !permissionSnapshot.accessibilityGranted {
             _ = releaseVoiceKeyIfNeeded()
@@ -4469,9 +4518,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         if settings.customMappingEnabled { _ = hidEventSuppressor.start() }
         for profile in settings.remoteDeviceProfiles {
-            // 苹果遥控器与 Chromecast 都由各自的私有链路驱动；它们的档案不能被小米 HID
+            // 苹果遥控器、Chromecast 与 JMGO 都由各自独立链路驱动；它们的档案不能被小米 HID
             // 发现链路当成候选，否则会给一个不存在的小米设备建监视器。
-            guard !profile.model.usesPrivateAdapter,
+            guard !profile.model.usesPrivateAdapter && !profile.model.isJMGORemote,
                   let fingerprint = profile.hidFingerprint
             else { continue }
             let monitor = makeHIDMonitor(
@@ -4791,10 +4840,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             if value.key.hasPrefix("button_mapping.status.connected"),
                let profileID = monitor.profileID,
                let profile = self.settings.remoteDeviceProfiles.first(where: { $0.id == profileID }),
-               !profile.model.usesPrivateAdapter, let identifier = profile.bluetoothIdentifier {
+               !profile.model.usesPrivateAdapter && !profile.model.isJMGORemote, let identifier = profile.bluetoothIdentifier {
                 self.connectBluetoothIdentifier(identifier, manual: false)
             }
-            if self.settings.selectedRemoteProfile?.model.isAppleSiriRemote == true {
+            if self.settings.selectedRemoteProfile?.model.isAppleSiriRemote == true
+                || self.settings.selectedRemoteProfile?.model.isJMGORemote == true {
                 return
             }
             if monitor.profileID == self.settings.selectedRemoteProfileID || monitor.profileID == nil {
@@ -5383,7 +5433,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             },
             knownIdentifiers: { [weak self] in
                 guard let self else { return [] }
-                return Set(self.settings.remoteDeviceProfiles.filter { !$0.model.usesPrivateAdapter }.compactMap(\.bluetoothIdentifier))
+                return Set(self.settings.remoteDeviceProfiles.filter { !$0.model.usesPrivateAdapter && !$0.model.isJMGORemote }.compactMap(\.bluetoothIdentifier))
             },
             discoveredCandidate: { [weak self] identifier in
                 self?.connectBluetoothIdentifier(identifier, manual: false)
@@ -5879,6 +5929,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         var liveProfileIDs = connectedRemoteProfileIDs
         liveProfileIDs.formUnion(connectedAppleRemoteProfileIDs)
         liveProfileIDs.formUnion(connectedChromecastProfileIDs)
+        liveProfileIDs.formUnion(connectedJMGORemoteProfileIDs)
         var replacements = settings.collapseDuplicateRemoteProfiles(
             preferring: liveProfileIDs
         )
@@ -5938,6 +5989,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             for (device, profileID) in appleRemoteProfileIDs where profileID == discarded {
                 appleRemoteProfileIDs[device] = kept
             }
+            for (device, profileID) in jmgoProfileIDs where profileID == discarded {
+                jmgoProfileIDs[device] = kept
+            }
+            if connectedJMGORemoteProfileIDs.remove(discarded) != nil {
+                connectedJMGORemoteProfileIDs.insert(kept)
+            }
         }
         connectedRemoteProfileIDs = Set(connectedRemoteProfileIDs.map {
             replacements[$0] ?? $0
@@ -5963,6 +6020,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         connectedRemoteProfileIDs = connectedBluetoothProfileIDs
             .union(connectedAppleRemoteProfileIDs)
             .union(connectedChromecastProfileIDs)
+            .union(connectedJMGORemoteProfileIDs)
         let bluetoothIsReady = allStates.contains { state in
             if case .ready = state { return true }
             return false
@@ -5970,8 +6028,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         isConnected = bluetoothIsReady
             || !connectedAppleRemoteProfileIDs.isEmpty
             || !connectedChromecastProfileIDs.isEmpty
+            || !connectedJMGORemoteProfileIDs.isEmpty
         if let selected = settings.selectedRemoteProfile,
-           selected.model.usesPrivateAdapter,
+           selected.model.usesDedicatedAdapter,
            !connectedRemoteProfileIDs.contains(selected.id) {
             connectionStatus = LocalizedMessage("connection.status.searching")
         } else if let selectedRemoteProfileID = settings.selectedRemoteProfileID,
@@ -5980,6 +6039,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         } else if let selectedRemoteProfileID = settings.selectedRemoteProfileID,
                   connectedChromecastProfileIDs.contains(selectedRemoteProfileID) {
             connectionStatus = LocalizedMessage("connection.status.chromecast_connected")
+        } else if let selectedRemoteProfileID = settings.selectedRemoteProfileID,
+                  connectedJMGORemoteProfileIDs.contains(selectedRemoteProfileID) {
+            connectionStatus = LocalizedMessage("connection.status.jmgo_connected")
         } else if let selectedBluetoothBridge,
            let state = bluetoothBridgeStates[ObjectIdentifier(selectedBluetoothBridge)] {
             connectionStatus = state.message
@@ -5992,6 +6054,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             connectionStatus = LocalizedMessage("connection.status.apple_remote_connected")
         } else if !connectedChromecastProfileIDs.isEmpty {
             connectionStatus = LocalizedMessage("connection.status.chromecast_connected")
+        } else if !connectedJMGORemoteProfileIDs.isEmpty {
+            connectionStatus = LocalizedMessage("connection.status.jmgo_connected")
         } else if let state = allStates.first {
             connectionStatus = state.message
         } else {
@@ -8521,7 +8585,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         guard isRemoteConnected(profile.id) else {
             let status: RemoteDeviceCardStatus
-            if history, !profile.model.usesPrivateAdapter {
+            if history, !profile.model.usesDedicatedAdapter {
                 switch remoteRecoveryStates[profile.id] {
                 case .recovering: status = .connecting
                 case .notFound: status = .notFound
@@ -8552,10 +8616,16 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             buttons = appleConnected ? .ready : .unknown
             buttonReason = appleConnected ? "apple_connected" : "apple_profile_not_connected"
         } else if profile.model.isChromecastRemote {
+            #if SAYALL_PUBLIC_CHROMECAST
+            buttons = RemoteFunctionReadiness.chromecastButtons(
+                cachedPresent: nil, livePresent: chromecastFeature.isControlInputReady
+            )
+            #else
             buttons = RemoteFunctionReadiness.chromecastButtons(
                 cachedPresent: chromecastHIDIsPresent,
                 livePresent: chromecastFeature.isHIDRemotePresent
             )
+            #endif
             if chromecastFeature.isHIDRemotePresent {
                 buttonReason = "chromecast_hid_live"
             } else if chromecastHIDIsPresent == true {
@@ -8563,6 +8633,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             } else {
                 buttonReason = "chromecast_hid_unknown"
             }
+        } else if profile.model.isJMGORemote {
+            let jmgoConnected = connectedJMGORemoteProfileIDs.contains(profile.id)
+            buttons = jmgoConnected ? .ready : .unknown
+            buttonReason = jmgoConnected ? "jmgo_hid_connected" : "jmgo_hid_unknown"
         } else if let cached = remoteButtonReadiness[profile.id] {
             buttons = cached
             buttonReason = "button_cache"
@@ -8586,7 +8660,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         } else if audioStatus.key.contains("failed") || audioStatus.key.contains("unavailable") {
             voice = .failed
             voiceReason = "audio_status_error"
-        } else if !profile.model.usesPrivateAdapter && !Self.canStartBluetoothVoice(
+        } else if !profile.model.usesDedicatedAdapter && !Self.canStartBluetoothVoice(
             mode: settings.voiceKeyMode, voiceFnTapModeEnabled: settings.voiceFnTapModeEnabled,
             isVoiceKeyNeutralized: voiceFunctionMapper.isVoiceKeyNeutralized
         ) {
@@ -8618,6 +8692,21 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         } else if profile.model.isChromecastRemote {
             voice = chromecastStatus.isConnected ? .ready : .unknown
             voiceReason = chromecastStatus.isConnected ? "chromecast_connected" : "chromecast_not_connected"
+        } else if profile.model.isJMGORemote {
+            switch jmgoAudioReadiness {
+            case .ready:
+                voice = .ready
+                voiceReason = "jmgo_audio_ready"
+            case .preparing:
+                voice = .checking
+                voiceReason = "jmgo_audio_preparing"
+            case .unavailable:
+                voice = .failed
+                voiceReason = "jmgo_audio_unavailable"
+            case .stopped:
+                voice = .unknown
+                voiceReason = "jmgo_audio_stopped"
+            }
         } else if profile.bluetoothIdentifier == nil {
             voice = .unknown
             voiceReason = "bluetooth_identifier_missing"
@@ -10837,7 +10926,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
 
     private var currentVoiceUsageSource: UsageEventSource {
         if bluetoothVoiceActive || !appleRemoteVoiceDevices.isEmpty || appleRemoteVoiceStopping
-            || chromecastVoiceActive || chromecastVoiceStopping {
+            || chromecastVoiceActive || chromecastVoiceStopping
+            || jmgoVoiceActive || jmgoVoiceStopping {
             return .bluetoothRemote
         }
         switch activeMobileVoiceSource {
@@ -11079,6 +11169,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         return names.isEmpty ? "none" : names.joined(separator: "+")
     }
 
+    func onboardingButtonStatus(for source: OnboardingControlSource) -> LocalizedMessage {
+        if source == .chromecastRemote {
+            return LocalizedMessage(chromecastFeature.controlInputStatusKey)
+        }
+        return hidStatus
+    }
+
     // MARK: - Chromecast 硬件（可选私有包）
     //
     // 与 Siri Remote 链路完全隔离：独立 owner（`.chromecast`）、独立会话与排空操作号，
@@ -11123,7 +11220,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         chromecastStatus = status
         refreshChromecastHIDPresence()
-        AppLogger.shared.write("CHROMECAST LINK state=\(status)")
+        AppLogger.shared.write("CHROMECAST LINK state=\(status.localizationKey)")
         if case let .connected(displayName) = status {
             let profileID = ensureChromecastProfile()
             if let name = RemoteDeviceNamePolicy.observedSystemName(from: displayName) {
@@ -11595,7 +11692,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     // 与语音链路是两条独立的通道：语音走 ATVV，按键走 HID。两者各自维护自己的活动状态，
     // 一方结束不会清除另一方的状态。
 
-    private func handleChromecastControlEvent(_ event: ChromecastRemoteControlEvent) {
+    func handleChromecastControlEvent(_ event: ChromecastRemoteControlEvent) {
         refreshChromecastHIDPresence()
         let controlID = event.control.canvasControlID
 
@@ -12012,4 +12109,635 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         )
     }
     #endif
+
+    // MARK: - JMGO Controller（独立公开适配器：HID 按键 + BLE 电量/边界 + SBC 蓝牙语音流）
+
+    func prepareJMGORemoteForOnboarding() {
+        if let profileID = connectedJMGORemoteProfileIDs.first,
+           settings.selectedRemoteProfileID != profileID {
+            selectRemoteProfile(profileID)
+        }
+        jmgoHIDAdapter.start()
+        jmgoBluetoothClient.start()
+        jmgoBluetoothClient.refreshConnectionIfNeeded()
+        if !connectedJMGORemoteProfileIDs.isEmpty {
+            jmgoAudioClient.start()
+            ensureVirtualAudioOutputReady(reason: "jmgo_onboarding_prepare")
+        }
+        applyHIDSettings()
+    }
+
+    private func configureJMGORemoteCallbacks() {
+        jmgoHIDAdapter.onConnection = { [weak self] connection in
+            DispatchQueue.main.async {
+                self?.handleJMGOConnection(connection)
+            }
+        }
+        jmgoHIDAdapter.onControlEvent = { [weak self] event in
+            DispatchQueue.main.async {
+                self?.handleJMGOControlEvent(event)
+            }
+        }
+        jmgoBluetoothClient.onBatteryLevel = { [weak self] level in
+            self?.handleJMGOBatteryLevel(level)
+        }
+        jmgoBluetoothClient.onVoiceControlSignal = { [weak self] signal in
+            self?.handleJMGOBLEVoiceSignal(signal)
+        }
+        jmgoAudioClient.onSamples = { [weak self] samples in
+            self?.receiveJMGOAudio(samples)
+        }
+        jmgoAudioClient.onReadinessChange = { [weak self] readiness in
+            self?.handleJMGOAudioReadinessChange(readiness)
+        }
+    }
+
+    private func stopJMGORemote(reason: String) {
+        jmgoFnTapReleaseWorkItem?.cancel()
+        jmgoFnTapReleaseWorkItem = nil
+        jmgoVoiceStopOperation &+= 1
+        if jmgoVoiceActive || jmgoVoiceStopping {
+            _ = releaseVoiceKeyIfNeeded(owner: .jmgo, forceSoftware: true)
+            endVoiceSessionIfNeeded(flushAudio: true)
+        }
+        jmgoVoiceActive = false
+        jmgoVoiceStopping = false
+        isJMGOVoiceActive = false
+        jmgoVoiceDevice = nil
+        activeJMGOVoiceOperationID = nil
+        activeJMGOVoiceStartedAt = nil
+        resetJMGOButtonState(reason: reason)
+        jmgoHIDAdapter.stop(reason: reason)
+        jmgoBluetoothClient.stop()
+        jmgoAudioClient.stop()
+        jmgoAudioReadiness = .stopped
+        jmgoNativeKeyMapper.restore()
+        connectedJMGORemoteProfileIDs.removeAll()
+        jmgoProfileIDs.removeAll()
+    }
+
+    private func handleJMGOConnection(_ connection: JMGORemoteConnection) {
+        if connection.isConnected {
+            let profileID = settings.registerJMGORemote(fingerprint: connection.fingerprint)
+            jmgoProfileIDs[connection.device] = profileID
+            connectedJMGORemoteProfileIDs.insert(profileID)
+            if let systemName = connection.systemName,
+               let observed = RemoteDeviceNamePolicy.observedSystemName(from: systemName) {
+                remoteSystemDeviceNames[profileID] = observed
+                settings.updateRemoteProfileSystemName(profileID, name: observed)
+            }
+            if settings.selectedRemoteProfile == nil {
+                selectRemoteProfile(profileID)
+            }
+            let permissions = appliedHIDPermissionSnapshot ?? .current
+            if settings.customMappingEnabled,
+               permissions.inputMonitoringGranted,
+               permissions.accessibilityGranted {
+                _ = jmgoNativeKeyMapper.prepare()
+            }
+            jmgoBluetoothClient.refreshConnectionIfNeeded()
+            jmgoAudioClient.start()
+            ensureVirtualAudioOutputReady(reason: "jmgo_link_ready")
+            refreshBluetoothPresentation()
+            AppLogger.shared.write(
+                "JMGO CONNECTION phase=completed result=connected " +
+                    "connected_devices=\(connectedJMGORemoteProfileIDs.count)"
+            )
+        } else {
+            if let profileID = jmgoProfileIDs.removeValue(forKey: connection.device) {
+                membershipFeature.resetCommonPhrases(source: "jmgo:\(profileID.uuidString)")
+                connectedJMGORemoteProfileIDs.remove(profileID)
+                remoteBatteryLevels.removeValue(forKey: profileID)
+                remotePowerStates.removeValue(forKey: profileID)
+            }
+            if jmgoVoiceDevice == connection.device {
+                endJMGOVoice(reason: "device_disconnected", isNormal: false)
+            }
+            resetJMGOButtonState(reason: "device_disconnected")
+            if connectedJMGORemoteProfileIDs.isEmpty {
+                jmgoNativeKeyMapper.restore()
+                jmgoAudioClient.stop()
+                jmgoAudioReadiness = .stopped
+            }
+            refreshBluetoothPresentation()
+            AppLogger.shared.write(
+                "JMGO CONNECTION phase=completed result=disconnected " +
+                    "connected_devices=\(connectedJMGORemoteProfileIDs.count)"
+            )
+        }
+    }
+
+    private func handleJMGOBatteryLevel(_ level: Int) {
+        let targetIDs = connectedJMGORemoteProfileIDs.isEmpty
+            ? settings.remoteDeviceProfiles.filter { $0.model.isJMGORemote }.map(\.id)
+            : Array(connectedJMGORemoteProfileIDs)
+        guard !targetIDs.isEmpty else { return }
+        for profileID in targetIDs {
+            remoteBatteryLevels[profileID] = level
+            remotePowerStates[profileID] = .onBattery
+        }
+        objectWillChange.send()
+        AppLogger.shared.write("JMGO BATTERY level=\(level)")
+    }
+
+    private func handleJMGOBLEVoiceSignal(_ signal: JMGOBLEVoiceControlSignal) {
+        switch signal {
+        case .voiceStart:
+            AppLogger.shared.write("JMGO BLE_VOICE signal=start")
+        case .voiceStop:
+            AppLogger.shared.write("JMGO BLE_VOICE signal=stop")
+            jmgoAudioClient.noteHardwareVoiceStopSignal()
+        }
+    }
+
+    private func handleJMGOAudioReadinessChange(_ readiness: JMGORemoteAudioClient.StreamReadiness) {
+        guard jmgoAudioReadiness != readiness else { return }
+        jmgoAudioReadiness = readiness
+        objectWillChange.send()
+        logRemoteCardStatusChanges()
+        AppLogger.shared.write("JMGO AUDIO readiness=\(readiness.diagnosticValue)")
+    }
+
+    private func handleJMGOControlEvent(_ event: JMGORemoteControlEvent) {
+        if event.control == .voice {
+            switch event.phase {
+            case .began:
+                beginJMGOVoice(device: event.device)
+            case .ended:
+                if jmgoVoiceDevice == nil || jmgoVoiceDevice == event.device {
+                    endJMGOVoice(reason: "voice_key_release", isNormal: true)
+                }
+            case .cancelled:
+                if jmgoVoiceDevice == nil || jmgoVoiceDevice == event.device {
+                    endJMGOVoice(
+                        reason: event.cancellationReason ?? "cancelled",
+                        isNormal: false
+                    )
+                }
+            }
+            return
+        }
+
+        guard let button = event.control.remoteButton else { return }
+        if event.phase == .cancelled {
+            resetJMGOButtonState(reason: event.cancellationReason ?? "cancelled")
+            return
+        }
+
+        let onboardingNeedsButtonObservation = settings.onboardingCompletedVersion == 0
+            && (settings.onboardingStep == .remote || settings.onboardingStep == .controls)
+            && settings.onboardingControlSource == .jmgoRemote
+        let suppressConfiguredAction = OnboardingControlValidationPolicy
+            .suppressConfiguredActions(
+                at: settings.onboardingStep,
+                source: settings.onboardingControlSource
+            ) || (onboardingNeedsButtonObservation && !settings.customMappingEnabled)
+        guard settings.customMappingEnabled || suppressConfiguredAction || onboardingNeedsButtonObservation else {
+            if event.phase == .began {
+                AppLogger.shared.write(
+                    "JMGO ACTION phase=completed result=system_managed control=\(event.control.rawValue)"
+                )
+            }
+            return
+        }
+
+        let profileID = jmgoProfileIDs[event.device]
+            ?? settings.registerJMGORemote(fingerprint: event.device.instanceID)
+        jmgoProfileIDs[event.device] = profileID
+        connectedJMGORemoteProfileIDs.insert(profileID)
+
+        let isPress = event.phase == .began
+        if !event.control.nativeEvents.isEmpty, !jmgoNativeKeyMapper.isPrepared {
+            hidEventSuppressor.arm(
+                nativeEvents: event.control.nativeEvents,
+                edge: isPress ? .down : .up
+            )
+        }
+
+        if isPress {
+            selectRemoteProfile(profileID)
+            jmgoPressedButtons.insert(button)
+            settings.recordButtonPress(
+                control: .remoteButton(button),
+                source: .bluetoothRemote
+            )
+            lastRemoteButtonPressProfileID = profileID
+            lastRemoteButtonPress = button
+        } else {
+            jmgoPressedButtons.remove(button)
+        }
+        if settings.selectedRemoteProfileID == profileID {
+            activeRemoteButtons = jmgoPressedButtons
+        }
+
+        if suppressConfiguredAction {
+            if isPress {
+                AppLogger.shared.write(
+                    "ONBOARDING CONTROLS button=\(button.rawValue) source=jmgo action=suppressed"
+                )
+            }
+            return
+        }
+
+        handleJMGOButton(
+            button,
+            phase: isPress ? .press : .release,
+            profileID: profileID
+        )
+    }
+
+    private func handleJMGOButton(
+        _ button: RemoteButton,
+        phase: RemoteButtonPhase,
+        profileID: UUID
+    ) {
+        if jmgoAppSwitcher.handle(
+            phase,
+            button: button,
+            isSwitcherBinding: settings.action(for: button, profileID: profileID) == .appSwitcher
+        ) { return }
+
+        if handleButtonGestureLearning(
+            phase,
+            button: button,
+            profileID: profileID
+        ) { return }
+
+        if macroFeature.isEditorActive {
+            if phase == .press { macroFeature.noteButtonInteraction(button: button) }
+            AppLogger.shared.write(
+                "JMGO BUTTON button=\(button.rawValue) phase=\(phase.rawValue) " +
+                    "path=binding_editor_capture"
+            )
+            return
+        }
+
+        if membershipFeature.handleCommonPhrase(
+            button: button.rawValue,
+            phase: phase.rawValue,
+            source: "jmgo:\(profileID.uuidString)"
+        ) { return }
+
+        handleConfiguredButtonInteraction(
+            phase,
+            button: button,
+            profileID: profileID,
+            source: "jmgo:\(profileID.uuidString)"
+        ) { [weak self] trigger, configured in
+            self?.performJMGOConfiguredAction(
+                for: button,
+                trigger: trigger,
+                profileID: profileID,
+                captured: configured
+            ) ?? false
+        }
+    }
+
+    private func performJMGOConfiguredAction(
+        for button: RemoteButton,
+        trigger: ButtonTrigger,
+        profileID: UUID,
+        captured: ConfiguredButtonAction? = nil
+    ) -> Bool {
+        if performButtonProfileBoundAction(
+            profileID: profileID,
+            button: button,
+            trigger: trigger,
+            source: "jmgo:\(profileID.uuidString)"
+        ) {
+            AppLogger.shared.write(
+                "JMGO ACTION button=\(button.rawValue) trigger=\(trigger.rawValue) action=private_feature"
+            )
+            return true
+        }
+        let configured = captured
+            ?? settings.configuredAction(for: button, trigger: trigger, profileID: profileID)
+        if configured.action.isAppInternal {
+            let handled = performInternalAction(
+                configured.action,
+                source: "jmgo:\(profileID.uuidString)"
+            )
+            AppLogger.shared.write(
+                "JMGO ACTION button=\(button.rawValue) trigger=\(trigger.rawValue) " +
+                    "action=\(configured.action.rawValue) handled=\(handled)"
+            )
+            return handled
+        }
+        guard requireAccessibilityForAction(configured) else {
+            AppLogger.shared.write(
+                "JMGO ACTION phase=failed result=accessibility_required " +
+                    "button=\(button.rawValue) trigger=\(trigger.rawValue)"
+            )
+            return false
+        }
+        if configured.action == .appSwitcher {
+            cancelConfiguredButtonInteractions(
+                source: "jmgo:\(profileID.uuidString)",
+                reason: "app_switcher_started"
+            )
+            return jmgoAppSwitcher.start(button: button)
+        }
+        guard performExternalConfiguredAction(configured) else {
+            AppLogger.shared.write(
+                "JMGO ACTION phase=failed result=submission_failed " +
+                    "button=\(button.rawValue) trigger=\(trigger.rawValue) " +
+                    "action=\(configured.action.rawValue)"
+            )
+            return false
+        }
+        AppLogger.shared.write(
+            "JMGO ACTION phase=completed result=dispatched " +
+                "button=\(button.rawValue) trigger=\(trigger.rawValue) " +
+                "action=\(configured.action.rawValue)"
+        )
+        return true
+    }
+
+    private func resetJMGOButtonState(reason: String) {
+        jmgoAppSwitcher.cancel(reason: reason)
+        for profileID in connectedJMGORemoteProfileIDs {
+            if profileID == buttonGestureLearningProfileID {
+                cancelButtonGestureLearning(reason: "jmgo_input_reset")
+            }
+            cancelConfiguredButtonInteractions(
+                source: "jmgo:\(profileID.uuidString)",
+                reason: reason
+            )
+        }
+        guard !jmgoPressedButtons.isEmpty else { return }
+        jmgoPressedButtons.removeAll()
+        if settings.selectedRemoteProfile?.model.isJMGORemote == true {
+            activeRemoteButtons = []
+        }
+        AppLogger.shared.write("JMGO CONTROL phase=completed result=state_reset reason=\(reason)")
+    }
+
+    private var jmgoUsesFnTapDrive: Bool {
+        settings.voiceFnTapModeEnabled && settings.voiceKeyMode == .function
+    }
+
+    @discardableResult
+    private func beginJMGOFunctionKeyDrive() -> Bool {
+        guard updateVoiceKeyState(
+            streaming: true,
+            forceSoftware: true,
+            owner: .jmgo
+        ) else { return false }
+        if jmgoUsesFnTapDrive {
+            jmgoFnTapReleaseWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.jmgoVoiceActive || self.jmgoVoiceStopping else { return }
+                self.jmgoFnTapReleaseWorkItem = nil
+                _ = self.releaseVoiceKeyIfNeeded(owner: .jmgo, forceSoftware: true)
+                AppLogger.shared.write("JMGO VOICE fn_drive=taps phase=start_released")
+            }
+            jmgoFnTapReleaseWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        }
+        return true
+    }
+
+    @discardableResult
+    private func finishJMGOFunctionKeyDrive() -> Bool {
+        jmgoFnTapReleaseWorkItem?.cancel()
+        jmgoFnTapReleaseWorkItem = nil
+        if jmgoUsesFnTapDrive {
+            _ = updateVoiceKeyState(streaming: true, forceSoftware: true, owner: .jmgo)
+        }
+        return releaseVoiceKeyIfNeeded(owner: .jmgo, forceSoftware: true)
+    }
+
+    private func beginJMGOVoice(device: RemoteHardwareDeviceIdentity) {
+        guard !macMicrophoneState.isActive else {
+            AppLogger.shared.write("JMGO VOICE phase=rejected reason=mac_microphone_busy")
+            return
+        }
+        if jmgoVoiceStopping {
+            jmgoVoiceStopOperation &+= 1
+            jmgoVoiceStopping = false
+            jmgoVoiceActive = true
+            isJMGOVoiceActive = true
+            jmgoVoiceDevice = device
+            audioOutput.cancelPendingDrain()
+            _ = jmgoAudioClient.resumeCaptureIfStopping()
+            AppLogger.shared.write("JMGO VOICE phase=resumed result=continued_session reason=rapid_repress")
+            return
+        }
+        guard !jmgoVoiceActive else { return }
+
+        guard jmgoAudioClient.readiness == .ready else {
+            let reason = jmgoAudioClient.readiness.diagnosticValue
+            AppLogger.shared.write(
+                "JMGO VOICE phase=failed result=remote_audio_unavailable reason=\(reason) fallback=none"
+            )
+            // Retry starting the packet stream for subsequent presses (e.g. if the user
+            // enabled Bluetooth HCI tracing after connecting the remote).
+            if case .unavailable = jmgoAudioClient.readiness {
+                jmgoAudioClient.stop()
+                jmgoAudioClient.start()
+            } else if case .stopped = jmgoAudioClient.readiness {
+                jmgoAudioClient.start()
+            }
+            return
+        }
+
+        jmgoVoiceOperationCounter &+= 1
+        let operationID = "jmgo_voice_\(jmgoVoiceOperationCounter)"
+        jmgoAudioBatchCount = 0
+        jmgoAudioSampleCount = 0
+        jmgoAudioEnqueueFailureCount = 0
+        loggedJMGOAudioDevice = false
+
+        guard ensureVirtualAudioOutputReady(reason: "jmgo_voice_start") else {
+            AppLogger.shared.write(
+                "JMGO VOICE phase=failed result=audio_output_unavailable route=MiRemoteV_2ch"
+            )
+            return
+        }
+
+        jmgoVoiceActive = true
+        isJMGOVoiceActive = true
+        jmgoVoiceDevice = device
+        activeJMGOVoiceOperationID = operationID
+        activeJMGOVoiceStartedAt = Date()
+
+        guard beginJMGOFunctionKeyDrive() else {
+            jmgoVoiceActive = false
+            isJMGOVoiceActive = false
+            jmgoVoiceDevice = nil
+            activeJMGOVoiceOperationID = nil
+            activeJMGOVoiceStartedAt = nil
+            AppLogger.shared.write("JMGO VOICE phase=failed result=voice_key_press_failed")
+            return
+        }
+
+        guard jmgoAudioClient.beginCapture() else {
+            _ = finishJMGOFunctionKeyDrive()
+            jmgoVoiceActive = false
+            isJMGOVoiceActive = false
+            jmgoVoiceDevice = nil
+            activeJMGOVoiceOperationID = nil
+            activeJMGOVoiceStartedAt = nil
+            AppLogger.shared.write("JMGO VOICE phase=failed result=capture_start_failed")
+            return
+        }
+
+        beginVoiceSessionIfNeeded()
+        resetCurrentVoiceSampleReceipt()
+        recordPublicDiagnosticEvent(
+            operationID: operationID,
+            component: "voice",
+            action: "session",
+            phase: "started",
+            result: "accepted",
+            reason: "voice_start",
+            source: "jmgo",
+            remoteModelFamily: "jmgo"
+        )
+        AppLogger.shared.write(
+            "JMGO VOICE phase=started result=triggered " +
+                "audio_source=jmgo_remote_microphone route=MiRemoteV_2ch"
+        )
+    }
+
+    private func endJMGOVoice(reason: String, isNormal: Bool) {
+        guard jmgoVoiceActive || jmgoVoiceStopping else { return }
+        if !isNormal {
+            jmgoVoiceStopOperation &+= 1
+            jmgoVoiceActive = false
+            jmgoVoiceStopping = false
+            isJMGOVoiceActive = false
+            jmgoVoiceDevice = nil
+            jmgoAudioClient.stopCapture()
+            let released = finishJMGOFunctionKeyDrive()
+            endVoiceSessionIfNeeded(flushAudio: true)
+            AppLogger.shared.write(
+                "JMGO VOICE phase=completed completion=forced result=\(released ? "stopped" : "release_failed") " +
+                    "reason=\(reason) audio_batches=\(jmgoAudioBatchCount) " +
+                    "audio_samples=\(jmgoAudioSampleCount) enqueue_failures=\(jmgoAudioEnqueueFailureCount)"
+            )
+            if let operationID = activeJMGOVoiceOperationID {
+                recordVoiceSessionCompletion(
+                    operationID: operationID,
+                    source: "jmgo",
+                    remoteModelFamily: "jmgo",
+                    startedAt: activeJMGOVoiceStartedAt,
+                    receivedSamples: jmgoAudioSampleCount,
+                    failureCount: jmgoAudioEnqueueFailureCount + (released ? 0 : 1),
+                    stopReason: reason
+                )
+            }
+            activeJMGOVoiceOperationID = nil
+            activeJMGOVoiceStartedAt = nil
+            return
+        }
+
+        guard jmgoVoiceActive, !jmgoVoiceStopping else { return }
+        jmgoVoiceActive = false
+        isJMGOVoiceActive = false
+        jmgoVoiceStopping = true
+        jmgoVoiceStopOperation &+= 1
+        let stopOperation = jmgoVoiceStopOperation
+        let deliveryGeneration = voiceAudioDeliveryDiagnostic.generation
+
+        AppLogger.shared.write(
+            "JMGO VOICE playback_stop phase=waiting_for_tail reason=\(reason) completion=normal"
+        )
+        jmgoAudioClient.stopCapture { [weak self] in
+            guard let self,
+                  self.jmgoVoiceStopping,
+                  self.jmgoVoiceStopOperation == stopOperation else { return }
+            let outputBeforeStop = self.audioOutput.diagnosticSnapshot(
+                deliveryGeneration: deliveryGeneration
+            )
+            AppLogger.shared.write(
+                "JMGO VOICE playback_stop phase=waiting_for_drain reason=\(reason) " +
+                    "completion=normal pending_buffers=\(outputBeforeStop.pendingBuffers) " +
+                    "pending_samples=\(outputBeforeStop.pendingSamples)"
+            )
+            self.audioOutput.endSessionAfterDraining(
+                source: "jmgo",
+                operationID: stopOperation,
+                maximumDelay: nil
+            ) { [weak self] outcome in
+                self?.completeJMGOVoiceStop(
+                    operation: stopOperation,
+                    deliveryGeneration: deliveryGeneration,
+                    reason: reason,
+                    drainOutcome: outcome
+                )
+            }
+        }
+    }
+
+    private func completeJMGOVoiceStop(
+        operation: UInt64,
+        deliveryGeneration: Int,
+        reason: String,
+        drainOutcome: VirtualAudioDrainOutcome
+    ) {
+        guard jmgoVoiceStopping, jmgoVoiceStopOperation == operation else { return }
+        let released = finishJMGOFunctionKeyDrive()
+        jmgoVoiceStopping = false
+        jmgoVoiceDevice = nil
+        resetCurrentVoiceSampleReceipt()
+        endVoiceSessionIfNeeded(flushAudio: false)
+        let outputAfterStop = audioOutput.diagnosticSnapshot(
+            deliveryGeneration: deliveryGeneration
+        )
+        voiceAudioDeliveryDiagnostic.outputAtObservation = outputAfterStop
+        AppLogger.shared.write(
+            "JMGO AUDIO playback_stop phase=completed result=completed " +
+                "completion=\(drainOutcome.rawValue) reason=\(reason) " +
+                "pending_before_buffers=\(outputAfterStop.pendingBuffers) " +
+                "played_buffers=\(outputAfterStop.counters.playedBuffers) " +
+                "interrupted_buffers=\(outputAfterStop.counters.interruptedBuffers)"
+        )
+        AppLogger.shared.write(
+            "JMGO VOICE phase=completed result=\(released ? "stopped" : "release_failed") " +
+                "reason=\(reason) audio_batches=\(jmgoAudioBatchCount) " +
+                "audio_samples=\(jmgoAudioSampleCount) " +
+                "enqueue_failures=\(jmgoAudioEnqueueFailureCount) route=MiRemoteV_2ch"
+        )
+        if let operationID = activeJMGOVoiceOperationID {
+            recordVoiceSessionCompletion(
+                operationID: operationID,
+                source: "jmgo",
+                remoteModelFamily: "jmgo",
+                startedAt: activeJMGOVoiceStartedAt,
+                receivedSamples: jmgoAudioSampleCount,
+                failureCount: jmgoAudioEnqueueFailureCount + (released ? 0 : 1),
+                stopReason: reason
+            )
+        }
+        activeJMGOVoiceOperationID = nil
+        activeJMGOVoiceStartedAt = nil
+    }
+
+    private func receiveJMGOAudio(_ samples: [Int16]) {
+        guard !samples.isEmpty, jmgoVoiceActive || jmgoVoiceStopping else { return }
+        recordingAssetCoordinator.append(samples: samples)
+        publishCurrentVoiceSampleReceiptIfNeeded(sampleCount: samples.count)
+        let deliveryGeneration = voiceAudioDeliveryDiagnostic.generation
+        let accepted = audioOutput.enqueue(
+            samples: samples,
+            deliveryGeneration: deliveryGeneration
+        )
+        recordVoiceAudioReceipt(samples: samples, route: .virtualAudioDirect)
+        recordVoiceAudioEnqueueOutcome(
+            accepted: accepted,
+            deliveryGeneration: deliveryGeneration
+        )
+        jmgoAudioBatchCount += 1
+        jmgoAudioSampleCount += samples.count
+        if !accepted { jmgoAudioEnqueueFailureCount += 1 }
+        if !loggedJMGOAudioDevice {
+            loggedJMGOAudioDevice = true
+            AppLogger.shared.write(
+                "JMGO AUDIO routed source=jmgo_remote_microphone " +
+                    "route=virtual_audio device=MiRemoteV_2ch accepted=\(accepted) " +
+                    "first_batch_samples=\(samples.count)"
+            )
+        }
+    }
 }

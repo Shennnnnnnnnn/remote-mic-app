@@ -201,6 +201,8 @@ final class ChromecastFeatureIntegration {
     static var nativeInputProductIDs: Set<Int> {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         return [0x9450]
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        return [0x9450]
         #else
         return []
         #endif
@@ -209,6 +211,8 @@ final class ChromecastFeatureIntegration {
         didSet {
             #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
             feature.prepareNativeInput = prepareNativeInput
+            #elseif SAYALL_PUBLIC_CHROMECAST
+            publicDriver.prepareNativeInput = prepareNativeInput
             #endif
         }
     }
@@ -216,15 +220,35 @@ final class ChromecastFeatureIntegration {
         didSet {
             #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
             feature.restoreNativeInput = restoreNativeInput
+            #elseif SAYALL_PUBLIC_CHROMECAST
+            publicDriver.restoreNativeInput = restoreNativeInput
             #endif
         }
     }
-    /// 本次构建是否编入了私有包。
+    /// 本次构建是否编入可用后端（私有组件或显式启用的公开适配）。
     static var isPackageIncluded: Bool {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         return true
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        return true
         #else
         return false
+        #endif
+    }
+
+    var isControlInputReady: Bool {
+        #if SAYALL_PUBLIC_CHROMECAST
+        publicDriver.isControlInputReady
+        #else
+        isHIDRemotePresent
+        #endif
+    }
+
+    var controlInputStatusKey: String {
+        #if SAYALL_PUBLIC_CHROMECAST
+        publicDriver.controlInputStatusKey
+        #else
+        isHIDRemotePresent ? "chromecast.buttons.ready" : "chromecast.buttons.preparing"
         #endif
     }
 
@@ -249,6 +273,8 @@ final class ChromecastFeatureIntegration {
 
     #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
     private let feature: SayAllChromecastFeature
+    #elseif SAYALL_PUBLIC_CHROMECAST
+    private let publicDriver = ChromecastPublicRemoteDriver()
     #endif
 
     init() {
@@ -277,18 +303,33 @@ final class ChromecastFeatureIntegration {
                 cancellationReason: event.cancellationReason?.logToken
             ))
         }
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        publicDriver.onStatusChange = { [weak self] in self?.onStatusChange?($0) }
+        publicDriver.onDeclaredCapabilitiesChange = { [weak self] in self?.onDeclaredCapabilitiesChange?($0) }
+        publicDriver.onVoiceStart = { [weak self] in self?.onVoiceStart?() }
+        publicDriver.onVoiceSustain = { [weak self] in self?.onVoiceSustain?() }
+        publicDriver.onVoiceStop = { [weak self] in self?.onVoiceStop?($0) }
+        publicDriver.onControlEvent = { [weak self] in self?.onControlEvent?($0) }
+        publicDriver.onHIDPresenceChange = { [weak self] in self?.onHIDPresenceChange?($0) }
+        publicDriver.onSamples = { [weak self] in self?.onSamples?($0, $1) }
+        publicDriver.onLog = { [weak self] in self?.onLog?($0) }
+
         #endif
     }
 
     func start() {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         feature.start()
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        publicDriver.start()
         #endif
     }
 
     func stop() {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         feature.stop()
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        publicDriver.stop()
         #endif
     }
 
@@ -296,12 +337,16 @@ final class ChromecastFeatureIntegration {
     func reconnect() {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         feature.reconnect()
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        publicDriver.reconnect()
         #endif
     }
 
     func setVoiceMode(_ mode: ChromecastVoiceMode) {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         feature.setVoiceGestureMode(mode == .hold ? .hold : .toggle)
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        publicDriver.setVoiceMode(mode)
         #endif
     }
 
@@ -311,6 +356,8 @@ final class ChromecastFeatureIntegration {
     func setControlMappingEnabled(_ enabled: Bool) {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         feature.setControlMappingEnabled(enabled)
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        publicDriver.setControlMappingEnabled(enabled)
         #endif
     }
 
@@ -318,6 +365,8 @@ final class ChromecastFeatureIntegration {
     var isHIDRemotePresent: Bool {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         return feature.isHIDRemotePresent
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        return publicDriver.isHIDRemotePresent
         #else
         return false
         #endif
@@ -327,6 +376,8 @@ final class ChromecastFeatureIntegration {
     func notifyHostVoiceSessionEnded() {
         #if SAYALL_CHROMECAST_ENABLED && canImport(SayAllChromecast)
         feature.notifyHostVoiceSessionEnded()
+        #elseif SAYALL_PUBLIC_CHROMECAST
+        publicDriver.notifyHostVoiceSessionEnded()
         #endif
     }
 

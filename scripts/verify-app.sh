@@ -162,9 +162,21 @@ test -x "$SPARKLE_FRAMEWORK/Versions/B/Sparkle"
 test -x "$SPARKLE_FRAMEWORK/Versions/B/Autoupdate"
 test -x "$SPARKLE_FRAMEWORK/Versions/B/Updater.app/Contents/MacOS/Updater"
 SAYALL_CHROMECAST_INCLUDED="$(plutil -extract SayAllChromecastIncluded raw -o - "$PLIST" 2>/dev/null || true)"
+SAYALL_PUBLIC_CHROMECAST_INCLUDED="$(plutil -extract SayAllPublicChromecastIncluded raw -o - "$PLIST" 2>/dev/null || true)"
+case "$SAYALL_PUBLIC_CHROMECAST_INCLUDED" in
+  true)
+    test "$SAYALL_CHROMECAST_INCLUDED" = true
+    test "$(plutil -extract SayAllBuildChannel raw -o - "$PLIST")" = public
+    test ! -e "$SAYALL_CHROMECAST_RESOURCE_BUNDLE"
+    ;;
+  false|"") ;;
+  *) print -u2 "invalid SayAllPublicChromecastIncluded marker"; exit 1 ;;
+esac
 case "$SAYALL_CHROMECAST_INCLUDED" in
   true)
-    test -d "$SAYALL_CHROMECAST_RESOURCE_BUNDLE"
+    if [[ "$SAYALL_PUBLIC_CHROMECAST_INCLUDED" != true ]]; then
+      test -d "$SAYALL_CHROMECAST_RESOURCE_BUNDLE"
+    fi
     ;;
   false|"")
     test ! -e "$SAYALL_CHROMECAST_RESOURCE_BUNDLE"

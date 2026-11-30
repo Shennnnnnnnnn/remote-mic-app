@@ -21,12 +21,20 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
     case youtube
     case netflix
     case input
+    /// JMGO Controller 专有按键（左下四方框「应用」键，Consumer Usage 0x00C2）。不进 `xiaomiCases`。
+    case apps
 
     /// Buttons physically present on the Xiaomi RC001/RC003 layout.
     /// Siri Remote has its own private page and does not use this list.
     static let xiaomiCases: [RemoteButton] = [
         .power, .up, .left, .ok, .right, .down, .back,
         .volumeUp, .home, .volumeDown, .menu, .tv,
+    ]
+
+    /// Buttons physically present on the JMGO Controller layout.
+    static let jmgoCases: [RemoteButton] = [
+        .power, .up, .left, .ok, .right, .down, .back,
+        .home, .apps, .volumeUp, .volumeDown, .menu,
     ]
 
     var id: String { rawValue }
@@ -54,6 +62,8 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
         case .youtube: return 0x1002
         case .netflix: return 0x1003
         case .input: return 0x1004
+        // Reserved value: decoded by the JMGO HID adapter (Consumer 0x00C2).
+        case .apps: return 0x1005
         }
     }
 
@@ -76,6 +86,7 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
         case .youtube: return "YouTube"
         case .netflix: return "NETFLIX"
         case .input: return localization.text("remote.button.short.input")
+        case .apps: return localization.text("remote.button.short.apps")
         }
     }
 
@@ -98,6 +109,7 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
         case .youtube: return localization.text("remote.button.full.youtube")
         case .netflix: return localization.text("remote.button.full.netflix")
         case .input: return localization.text("remote.button.full.input")
+        case .apps: return localization.text("remote.button.full.apps")
         }
     }
 
@@ -129,9 +141,8 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
         case .back: return nil
         case .playPause: return .systemKey(type: 2)
         case .mute: return .systemKey(type: 3)
-        // Chromecast 的三颗专有键由私有包的 HID 通道独占读取：映射开启时设备被整个独占，
-        // 系统侧不会同时收到事件，因此不存在需要抑制的原生事件。
-        case .youtube, .netflix, .input: return nil
+        // Chromecast 与 JMGO 的专有键不触发 macOS 系统级默认按键动作。
+        case .youtube, .netflix, .input, .apps: return nil
         }
     }
 
@@ -192,6 +203,7 @@ extension RemoteButton {
         case .tv: return "tv"
         case .playPause: return "playpause.fill"
         case .mute: return "speaker.slash"
+        case .apps: return "square.grid.2x2"
         // 这三颗键只属于 Chromecast 遥控器，由它自己的画布渲染；小米画布的卡片集合是
         // `RemoteButton.xiaomiCases`，不会出现它们，这里只是满足枚举穷尽性。
         case .youtube, .netflix, .input: return "questionmark"
