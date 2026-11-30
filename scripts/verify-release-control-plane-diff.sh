@@ -91,6 +91,15 @@ while IFS= read -r changed_path; do
       release_metadata_only=false
       continue
       ;;
+    .github/workflows/sync-upstream.yml|scripts/sync-upstream.py|scripts/test-sync-upstream.py|scripts/verify-release-control-plane-diff.sh)
+      # Fork synchronization is repository automation, not product/release code.
+      # A mixed change still exits this lane when another path is encountered.
+      docs_only=false
+      tooling_only=false
+      control_only=false
+      release_metadata_only=false
+      continue
+      ;;
     Resources/Info.plist)
       docs_only=false
       tooling_only=false

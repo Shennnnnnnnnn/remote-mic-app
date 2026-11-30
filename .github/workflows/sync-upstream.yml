@@ -1,0 +1,158 @@
+name: Sync upstream and remote adapters
+
+on:
+  schedule:
+    # UTC; Beijing time: 02:37, 08:37, 14:37, 20:37.
+    - cron: '37 */6 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/sync-upstream.yml
+      - scripts/sync-upstream.py
+      - scripts/test-sync-upstream.py
+      - scripts/verify-release-control-plane-diff.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-sync-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'publish' }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Verify upstream sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exercise real Git synchronization and rejection cases
+        run: python3 scripts/test-sync-upstream.py
+
+  prepare:
+    name: Prepare isolated merge candidates
+    needs: checks
+    if: github.repository == 'Shennnnnnnnnn/remote-mic-app' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.prepare.outputs.changed }}
+      matrix: ${{ steps.prepare.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge upstream main and preserve the adapter history
+        id: prepare
+        run: python3 scripts/sync-upstream.py prepare --directory "$RUNNER_TEMP/upstream-sync"
+      - name: Retain the exact candidate commits
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: upstream-sync-candidates
+          path: |
+            ${{ runner.temp }}/upstream-sync/plan.json
+            ${{ runner.temp }}/upstream-sync/*.bundle
+          if-no-files-found: error
+          retention-days: 7
+
+  validate:
+    name: Validate ${{ matrix.target }} (Chromecast=${{ matrix.chromecast }})
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      SAYALL_PRIVATE_PLATFORM_MODE: public
+      SAYALL_ENABLE_PUBLIC_CHROMECAST: ${{ matrix.chromecast }}
+      SAYALL_ENABLE_PRIVATE_SWIFTPM: '0'
+      SAYALL_ENABLE_CHROMECAST: '0'
+      SAYALL_ENABLE_BUTTON_PROFILES: '0'
+      SAYALL_ENABLE_SIRI_REMOTE: '0'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: upstream-sync-candidates
+          path: ${{ runner.temp }}/upstream-sync
+      - name: Restore exactly the prepared candidate
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python3 scripts/sync-upstream.py restore --directory "$RUNNER_TEMP/upstream-sync" --target "$TARGET"
+      - name: Run the complete public Swift test suite
+        run: swift test --disable-keychain
+      - name: Build Release for Apple Silicon
+        env:
+          RELEASE_VARIANT: apple-silicon
+        run: swift build --disable-keychain -c release --triple arm64-apple-macosx14.0
+      - name: Build Release for Intel Ventura
+        env:
+          RELEASE_VARIANT: intel
+        run: swift build --disable-keychain -c release --triple x86_64-apple-macosx13.0
+
+  publish:
+    name: Publish only validated fast-forward updates
+    needs: [prepare, validate]
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # Only this job has write access. It executes the original controller,
+      # never scripts from an upstream/adapter candidate.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: upstream-sync-candidates
+          path: ${{ runner.temp }}/upstream-sync
+      - name: Recheck both remote tips and update them together
+        run: python3 scripts/sync-upstream.py publish --directory "$RUNNER_TEMP/upstream-sync"
+      - name: Record published identities
+        run: |
+          {
+            echo '## Upstream sync completed'
+            echo '```json'
+            cat "$RUNNER_TEMP/upstream-sync/plan.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  report:
+    name: Report synchronization result
+    if: always() && github.event_name != 'pull_request'
+    needs: [checks, prepare, validate, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Summarize failures and no-op runs
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          PREPARE: ${{ needs.prepare.result }}
+          VALIDATE: ${{ needs.validate.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          CHANGED: ${{ needs.prepare.outputs.changed }}
+        run: |
+          printf 'checks=%s prepare=%s validate=%s publish=%s changed=%s\n' \
+            "$CHECKS" "$PREPARE" "$VALIDATE" "$PUBLISH" "$CHANGED" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$CHECKS" != success || "$PREPARE" != success ]]; then
+            echo '::error::Sync stopped before publication; inspect the failed job.'
+            exit 1
+          fi
+          if [[ "$CHANGED" == false ]]; then
+            echo 'Both branches already contain the latest upstream main.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$VALIDATE" != success || "$PUBLISH" != success ]]; then
+            echo '::error::Validation/publication failed; no unvalidated update was published.'
+            exit 1
+          fi
