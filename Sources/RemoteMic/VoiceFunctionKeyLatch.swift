@@ -1,5 +1,12 @@
 import Foundation
 
+enum VoiceSessionEndPolicy {
+    static func canEnd(bluetoothActive: Bool, appleActive: Bool,
+                       chromecastActive: Bool, jmgoActive: Bool, mobileActive: Bool) -> Bool {
+        !bluetoothActive && !appleActive && !chromecastActive && !jmgoActive && !mobileActive
+    }
+}
+
 enum VoiceFunctionKeyTransition: Equatable {
     case press
     case release

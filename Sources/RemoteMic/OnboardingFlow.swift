@@ -413,6 +413,16 @@ enum OnboardingControlSource: String, CaseIterable, Codable, Identifiable {
 
 /// During the ordinary-button check, Onboarding observes fresh input events but must
 /// never execute mappings that the user configured before starting (or rerunning) the flow.
+enum OnboardingPhysicalVoiceSourcePolicy {
+    static func accepts(selected: OnboardingControlSource, active: OnboardingControlSource?,
+                        selectedProfileMatches: Bool) -> Bool {
+        // A known source always outranks the UI selection; the legacy fallback
+        // is only meaningful when an older adapter cannot report its source.
+        if let active { return active == selected }
+        return selectedProfileMatches
+    }
+}
+
 enum OnboardingControlValidationPolicy {
     static func suppressConfiguredActions(
         at step: OnboardingStep,

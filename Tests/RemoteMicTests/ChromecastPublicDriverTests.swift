@@ -8,6 +8,52 @@ struct ChromecastPublicDriverTests {
     private let physical = Data([0x04, 0x03, 0x02, 0x37])
     private let stop = Data([0x00])
 
+    @Test @MainActor func physicalRemoteOKRoutesThroughTheSharedMouseInterceptor() {
+        for isChromecast in [true, false] {
+            let name = "remote.mouse.route." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: name)!
+            defer { defaults.removePersistentDomain(forName: name) }
+            let settings = AppSettings(defaults: defaults)
+            settings.completeOnboarding()
+            settings.chromecastEnabled = true
+            settings.customMappingEnabled = true
+            settings.mouseClickOnOKEnabled = true
+            let profileID = isChromecast ? settings.registerChromecastRemote()
+                : settings.registerJMGORemote(fingerprint: "jmgo-mouse-route")
+            settings.selectRemoteProfile(profileID)
+            settings.setAction(.disabled, for: .ok)
+            var time: TimeInterval = 100
+            var clicks = 0
+            let mouse = MouseClickOnOKController(
+                isEnabled: { settings.mouseClickOnOKEnabled },
+                lastSuccessfulMoveAt: { 99 }, now: { time },
+                postClick: { clicks += 1; return true }, logger: { _ in }
+            )
+            let model = BridgeAppModel(settings: settings, mouseClickOnOKController: mouse)
+            func pressAndRelease() {
+                if isChromecast {
+                    model.handleChromecastControlEvent(.init(control: .select, phase: .began, sequence: 1, cancellationReason: nil))
+                    model.handleChromecastControlEvent(.init(control: .select, phase: .ended, sequence: 2, cancellationReason: nil))
+                } else {
+                    let identity = RemoteHardwareDeviceIdentity(adapterID: "jmgo", instanceID: "jmgo-mouse-route")
+                    model.handleJMGOControlEvent(.init(device: identity, control: .ok, phase: .began,
+                        timestampUptime: time, cancellationReason: nil))
+                    model.handleJMGOControlEvent(.init(device: identity, control: .ok, phase: .ended,
+                        timestampUptime: time, cancellationReason: nil))
+                }
+            }
+            pressAndRelease()
+            #expect(clicks == 1)
+            time = 105
+            pressAndRelease()
+            #expect(clicks == 1)
+            settings.mouseClickOnOKEnabled = false
+            time = 100
+            pressAndRelease()
+            #expect(clicks == 1)
+        }
+    }
+
     @Test @MainActor func onboardingChromecastStatusDoesNotReadXiaomiSuppressionFailure() {
         let name = "chromecast.status.test." + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!

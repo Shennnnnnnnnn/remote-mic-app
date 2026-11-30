@@ -41,6 +41,139 @@ struct RemoteButtonInteractionTests {
         #expect(broken.shouldClearHold(afterChanging: .doubleClick, previousHold: .repeatSingle))
     }
 
+    @Test func consumedMouseOKOwnsTheWholePressWithoutRunningItsBinding() {
+        let clock = InteractionClock()
+        let controller = RemoteButtonInteractionController(scheduler: clock)
+        var clicks = 0
+        var actions = 0
+        controller.handle(.press, button: .ok, snapshot: snapshot(single: .returnKey),
+            consumePress: { clicks += 1; return true }, valid: { true }) { _, _ in
+                actions += 1; return true
+            }
+        controller.handle(.release, button: .ok, snapshot: snapshot(single: .returnKey),
+            valid: { true }, perform: { _, _ in false })
+        clock.advance(1_000)
+        #expect(clicks == 1)
+        #expect(actions == 0)
+        #expect(!controller.isTracking(.ok))
+    }
+
+    @Test func failedMouseClickFallsBackToTheConfiguredOKAction() {
+        let controller = RemoteButtonInteractionController(scheduler: InteractionClock())
+        var actions = 0
+        controller.handle(.press, button: .ok, snapshot: snapshot(single: .returnKey),
+            consumePress: { false }, valid: { true }) { _, _ in actions += 1; return true }
+        controller.handle(.release, button: .ok, snapshot: snapshot(single: .returnKey),
+            valid: { true }, perform: { _, _ in false })
+        #expect(actions == 1)
+    }
+
+    @Test func mouseConsumptionDeduplicatesDownAndCancelsPendingDoubleClick() {
+        let clock = InteractionClock()
+        let controller = RemoteButtonInteractionController(scheduler: clock)
+        var actions = 0
+        var clicks = 0
+        let config = snapshot(double: true)
+        controller.handle(.press, button: .ok, snapshot: config, valid: { true }) { _, _ in
+            actions += 1; return true
+        }
+        controller.handle(.release, button: .ok, snapshot: config, valid: { true }, perform: { _, _ in false })
+        clock.advance(100)
+        for _ in 0..<2 {
+            controller.handle(.press, button: .ok, snapshot: config,
+                consumePress: { clicks += 1; return true }, valid: { true }, perform: { _, _ in false })
+        }
+        controller.handle(.release, button: .ok, snapshot: config, valid: { true }, perform: { _, _ in false })
+        clock.advance(1_000)
+        #expect(clicks == 1)
+        #expect(actions == 0)
+    }
+
+    @Test func invalidSourceCannotPostAMouseClick() {
+        let controller = RemoteButtonInteractionController(scheduler: InteractionClock())
+        var clicks = 0
+        controller.handle(.press, button: .ok, snapshot: snapshot(),
+            consumePress: { clicks += 1; return true }, valid: { false }, perform: { _, _ in false })
+        #expect(clicks == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func rapidPressPreferenceControlsStableReleaseForOrdinaryActions(_ rapid: Bool) {
+        let clock = InteractionClock()
+        let controller = RemoteButtonInteractionController(scheduler: clock)
+        var count = 0
+        for time in stride(from: UInt64(0), to: 800, by: 100) {
+            clock.advance(time)
+            controller.handle(.press, button: .ok, snapshot: snapshot(single: .returnKey),
+                allowsRapidPress: rapid, valid: { true }) { _, _ in count += 1; return true }
+            controller.handle(.release, button: .ok, snapshot: snapshot(single: .returnKey),
+                allowsRapidPress: rapid, valid: { true }, perform: { _, _ in false })
+        }
+        #expect(count == (rapid ? 8 : 1))
+        clock.advance(1_300)
+        controller.handle(.press, button: .ok, snapshot: snapshot(single: .returnKey),
+            allowsRapidPress: rapid, valid: { true }) { _, _ in count += 1; return true }
+        #expect(count == (rapid ? 9 : 2))
+    }
+
+    @Test func rapidPressGateDoesNotReplaceDoubleClickAndResetClearsItsLatch() {
+        let clock = InteractionClock()
+        let controller = RemoteButtonInteractionController(scheduler: clock)
+        var events: [ButtonTrigger] = []
+        let config = snapshot(double: true, single: .returnKey)
+        for time in [UInt64(0), 100] {
+            clock.advance(time)
+            controller.handle(.press, button: .ok, snapshot: config,
+                allowsRapidPress: false, valid: { true }) { trigger, _ in events.append(trigger); return true }
+            controller.handle(.release, button: .ok, snapshot: config,
+                allowsRapidPress: false, valid: { true }, perform: { _, _ in false })
+        }
+        #expect(events == [.doubleClick])
+        let once = snapshot(single: .returnKey)
+        controller.handle(.press, button: .ok, snapshot: once,
+            allowsRapidPress: false, valid: { true }) { trigger, _ in events.append(trigger); return true }
+        controller.handle(.release, button: .ok, snapshot: once,
+            allowsRapidPress: false, valid: { true }, perform: { _, _ in false })
+        controller.cancelAll(reason: "device_disconnected")
+        controller.handle(.press, button: .ok, snapshot: once,
+            allowsRapidPress: false, valid: { true }) { trigger, _ in events.append(trigger); return true }
+        #expect(events == [.doubleClick, .singleClick, .singleClick])
+    }
+
+    @Test func disconnectCancelsOnlyThatDevicesPendingClickAndKeepsOtherPresses() {
+        let clock = InteractionClock()
+        let a = UUID(), b = UUID()
+        let controllers = [a: RemoteButtonInteractionController(scheduler: clock),
+                           b: RemoteButtonInteractionController(scheduler: clock)]
+        var counts: [UUID: Int] = [:]
+        var cancelled: [UUID] = []
+        let devices = RemoteButtonDeviceState { id, reason in
+            cancelled.append(id)
+            controllers[id]?.cancelAll(reason: reason)
+        }
+        let config = snapshot(double: true)
+        for id in [a, b] {
+            devices.register(id)
+            devices.handle(.press, button: .ok, profileID: id)
+            controllers[id]?.handle(.press, button: .ok, snapshot: config, valid: { true }) { _, _ in
+                counts[id, default: 0] += 1; return true
+            }
+            devices.handle(.release, button: .ok, profileID: id)
+            controllers[id]?.handle(.release, button: .ok, snapshot: config,
+                valid: { true }, perform: { _, _ in false })
+        }
+        devices.handle(.press, button: .left, profileID: b)
+        devices.disconnect(a, reason: "device_disconnected")
+        clock.advance(300)
+        #expect(counts[a, default: 0] == 0)
+        #expect(counts[b] == 1)
+        #expect(cancelled == [a])
+        #expect(devices.buttons(for: b) == [.left])
+        devices.reset(profileID: b, reason: "learning_started")
+        #expect(cancelled == [a, b])
+        #expect(devices.buttons(for: b).isEmpty)
+    }
+
     @Test func doubleWindowStartsAtReleaseAndUsesCapturedTiming() {
         let clock = InteractionClock()
         let controller = RemoteButtonInteractionController(scheduler: clock)

@@ -2,6 +2,12 @@
 
 > 执行本手册或修改 Onboarding 前，先完整阅读跨平台产品规范 [`feature/first-run-onboarding/PRODUCT_SPEC.md`](../feature/first-run-onboarding/PRODUCT_SPEC.md) 和 [macOS 平台适配](../feature/first-run-onboarding/platform-macos.md)。未来 Windows 测试应从同一产品规范出发，并使用 [Windows 平台适配](../feature/first-run-onboarding/platform-windows.md) 建立独立测试手册。
 
+## 语音来源隔离修复（2026-11-30）
+
+本轮只修复 `selectedControlAcceptsVoice` 的来源判断，不更改页面布局、权限或完成门槛。实际活动来源已知时，所选档案匹配不能放行其他来源；来源未知时保留旧适配器的档案兜底。回归覆盖苹果、Chromecast、JMGO 的全部交叉来源组合和未知来源条件。
+
+复验：向导选择 JMGO、当前档案为 JMGO，用 Chromecast 开始语音；本次不应点亮 JMGO 的语音验证。反向选择再测一次。随后分别用所选遥控器完成真实语音到文字，才能继续。源码策略与组合回归已覆盖；两只真实遥控器交叉操作和完整生产截图矩阵仍待验收。详见 [共享运行时修复](../Bugs/2026-11-30-remote-shared-runtime-gaps.md)。
+
 ## JMGO 恢复与公开 Chromecast 本机验收（2026-11-30）
 
 适用分支：`feat/jmgo-chromecast-adapter`，本地公开 Build 6。影响分类为控制来源、连接与普通按键能力、来源隔离和图样变化；未降低真实音频与文字完成门槛。

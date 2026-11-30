@@ -4,6 +4,38 @@ import Testing
 
 @Suite("Onboarding 输入工具与控制来源配对")
 struct OnboardingVoicePairingPlanTests {
+    @Test func knownPhysicalVoiceSourceCannotUseAnotherSelectedProfilesFallback() {
+        let sources: [OnboardingControlSource] = [.siriRemote, .chromecastRemote, .jmgoRemote]
+        for selected in sources {
+            for active in sources {
+                #expect(OnboardingPhysicalVoiceSourcePolicy.accepts(
+                    selected: selected, active: active, selectedProfileMatches: true
+                ) == (selected == active))
+            }
+            #expect(OnboardingPhysicalVoiceSourcePolicy.accepts(
+                selected: selected, active: nil, selectedProfileMatches: true))
+            #expect(!OnboardingPhysicalVoiceSourcePolicy.accepts(
+                selected: selected, active: nil, selectedProfileMatches: false))
+        }
+    }
+
+    @Test func jmgoRecordingAndDrainingKeepTheGlobalVoiceSessionOpen() {
+        for jmgoActive in [true, false] {
+            #expect(VoiceSessionEndPolicy.canEnd(bluetoothActive: false, appleActive: false,
+                chromecastActive: false, jmgoActive: jmgoActive, mobileActive: false) == !jmgoActive)
+        }
+        for otherActive in [true, false] {
+            #expect(!VoiceSessionEndPolicy.canEnd(bluetoothActive: false, appleActive: false,
+                chromecastActive: otherActive, jmgoActive: true, mobileActive: false))
+        }
+        #expect(!VoiceSessionEndPolicy.canEnd(bluetoothActive: true, appleActive: false,
+            chromecastActive: false, jmgoActive: false, mobileActive: false))
+        #expect(!VoiceSessionEndPolicy.canEnd(bluetoothActive: false, appleActive: true,
+            chromecastActive: false, jmgoActive: false, mobileActive: false))
+        #expect(!VoiceSessionEndPolicy.canEnd(bluetoothActive: false, appleActive: false,
+            chromecastActive: false, jmgoActive: false, mobileActive: true))
+    }
+
     @Test func selectedRemotePhotoFollowsTheControlSource() {
         #expect(
             OnboardingRemotePhotoKind.resolve(

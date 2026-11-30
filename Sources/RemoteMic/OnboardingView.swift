@@ -5489,8 +5489,11 @@ struct OnboardingView: View {
             return activeProfileID == settings.selectedRemoteProfileID
         case .siriRemote, .chromecastRemote, .jmgoRemote:
             return source == .bluetoothRemote &&
-                (model.activePhysicalVoiceControlSource == settings.onboardingControlSource ||
-                    selectedPhysicalRemoteProfileMatchesSource)
+                OnboardingPhysicalVoiceSourcePolicy.accepts(
+                    selected: settings.onboardingControlSource,
+                    active: model.activePhysicalVoiceControlSource,
+                    selectedProfileMatches: selectedPhysicalRemoteProfileMatchesSource
+                )
         case .appleCompanion:
             return source == .nearbyPhone
         case .webRemote:

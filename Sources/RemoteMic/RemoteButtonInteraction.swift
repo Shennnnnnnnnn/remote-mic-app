@@ -39,6 +39,10 @@ final class RemoteButtonInteractionController {
 
     private let scheduler: HIDRemoteScheduling
     private var interactions: [RemoteButton: Interaction] = [:]
+    private var consumedPresses = Set<RemoteButton>()
+    private var suppressedPresses = Set<RemoteButton>()
+    private var latchedPresses = Set<RemoteButton>()
+    private var releaseTasks: [RemoteButton: HIDRemoteScheduledTask] = [:]
 
     init(scheduler: HIDRemoteScheduling = DispatchHIDRemoteScheduler()) {
         self.scheduler = scheduler
@@ -48,13 +52,30 @@ final class RemoteButtonInteractionController {
 
     func handle(_ phase: RemoteButtonPhase, button: RemoteButton,
                 snapshot: @autoclosure () -> RemoteButtonInteractionSnapshot,
+                allowsRapidPress: Bool = true,
+                consumePress: (() -> Bool)? = nil,
                 valid: @escaping () -> Bool,
                 perform: @escaping (ButtonTrigger, ConfiguredButtonAction) -> Bool,
                 beginHold: ((ConfiguredButtonAction) -> Bool)? = nil,
                 endHold: ((String) -> Void)? = nil,
                 beginMotion: ((RemoteButton, ConfiguredButtonAction) -> MouseMotionToken?)? = nil,
                 endMotion: ((MouseMotionToken, String) -> Void)? = nil) {
-        if phase == .release { release(button); return }
+        if phase == .release {
+            if consumedPresses.remove(button) != nil { return }
+            scheduleStableRelease(button)
+            if suppressedPresses.remove(button) != nil { return }
+            release(button)
+            return
+        }
+        guard !consumedPresses.contains(button), !suppressedPresses.contains(button) else { return }
+        if let current = interactions[button], !current.waiting { return }
+        guard valid() else { cancel(button, reason: "context_changed"); return }
+        if consumePress?() == true {
+            cancel(button, reason: "mouse_click_on_ok")
+            finishLatchedPress(button)
+            consumedPresses.insert(button)
+            return
+        }
         if let current = interactions[button] {
             guard current.waiting else { return }
             current.timer?.cancel()
@@ -64,7 +85,19 @@ final class RemoteButtonInteractionController {
             scheduleLong(button, current)
             return
         }
-        let current = Interaction(snapshot: snapshot(), valid: valid, perform: perform,
+        let resolved = snapshot()
+        if resolved.mode == .once, !resolved.recognizesDouble, !resolved.recognizesLong,
+           !allowsRapidPress {
+            releaseTasks.removeValue(forKey: button)?.cancel()
+            guard latchedPresses.insert(button).inserted else {
+                suppressedPresses.insert(button)
+                AppLogger.shared.write("BUTTON PRESS phase=rejected reason=awaiting_stable_release button=\(button.rawValue)")
+                return
+            }
+        } else {
+            finishLatchedPress(button)
+        }
+        let current = Interaction(snapshot: resolved, valid: valid, perform: perform,
                                   beginHold: beginHold, endHold: endHold,
                                   beginMotion: beginMotion, endMotion: endMotion)
         interactions[button] = current
@@ -268,7 +301,61 @@ final class RemoteButtonInteractionController {
 
     func cancelAll(reason: String) {
         for button in Array(interactions.keys) { cancel(button, reason: reason) }
+        consumedPresses.removeAll()
+        suppressedPresses.removeAll()
+        latchedPresses.removeAll()
+        releaseTasks.values.forEach { $0.cancel() }
+        releaseTasks.removeAll()
+    }
+
+    private func scheduleStableRelease(_ button: RemoteButton) {
+        guard latchedPresses.contains(button) else { return }
+        releaseTasks.removeValue(forKey: button)?.cancel()
+        releaseTasks[button] = scheduler.schedule(
+            afterMilliseconds: HIDRemoteTiming.stableReleaseMilliseconds,
+            repeatingEveryMilliseconds: nil
+        ) { [weak self] in self?.finishLatchedPress(button) }
+    }
+
+    private func finishLatchedPress(_ button: RemoteButton) {
+        releaseTasks.removeValue(forKey: button)?.cancel()
+        latchedPresses.remove(button)
     }
 
     deinit { cancelAll(reason: "disposed") }
+}
+
+/// Keeps device removal and cancellation scoped even after the host removes a
+/// connection from its presentation set. Reset never touches another device.
+final class RemoteButtonDeviceState {
+    private var profiles = Set<UUID>()
+    private var pressed: [UUID: Set<RemoteButton>] = [:]
+    private let cancelActions: (UUID, String) -> Void
+
+    init(cancelActions: @escaping (UUID, String) -> Void) {
+        self.cancelActions = cancelActions
+    }
+
+    func register(_ profileID: UUID) { profiles.insert(profileID) }
+
+    func handle(_ phase: RemoteButtonPhase, button: RemoteButton, profileID: UUID) {
+        register(profileID)
+        if phase == .press { pressed[profileID, default: []].insert(button) }
+        else { pressed[profileID]?.remove(button) }
+    }
+
+    func buttons(for profileID: UUID) -> Set<RemoteButton> { pressed[profileID] ?? [] }
+
+    func reset(profileID: UUID? = nil, reason: String) {
+        let targets = profileID.map { [$0] } ?? Array(profiles)
+        for target in targets {
+            cancelActions(target, reason)
+            pressed.removeValue(forKey: target)
+        }
+    }
+
+    func disconnect(_ profileID: UUID, reason: String) {
+        reset(profileID: profileID, reason: reason)
+        profiles.remove(profileID)
+    }
 }

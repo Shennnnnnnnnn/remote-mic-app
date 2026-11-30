@@ -940,12 +940,19 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private let jmgoHIDAdapter = JMGORemoteHIDAdapter()
     private let jmgoBluetoothClient = JMGOBluetoothClient()
     private let jmgoAudioClient = JMGORemoteAudioClient()
-    private let jmgoAppSwitcher = ChromecastAppSwitcher(logScope: "JMGO REMOTE")
+    private var jmgoAppSwitchers: [UUID: ChromecastAppSwitcher] = [:]
     @Published private(set) var isJMGOVoiceActive = false
     private var jmgoAudioReadiness: JMGORemoteAudioClient.StreamReadiness = .stopped
     private var jmgoProfileIDs: [RemoteHardwareDeviceIdentity: UUID] = [:]
     private var connectedJMGORemoteProfileIDs = Set<UUID>()
-    private var jmgoPressedButtons = Set<RemoteButton>()
+    private lazy var jmgoButtonState = RemoteButtonDeviceState { [weak self] profileID, reason in
+        guard let self else { return }
+        self.cancelJMGOAppSwitchers(profileID: profileID, reason: reason)
+        if self.buttonGestureLearningProfileID == profileID {
+            self.cancelButtonGestureLearning(reason: "jmgo_input_reset")
+        }
+        self.cancelConfiguredButtonInteractions(source: "jmgo:\(profileID.uuidString)", reason: reason)
+    }
     private var jmgoVoiceDevice: RemoteHardwareDeviceIdentity?
     private var jmgoVoiceActive = false
     private var jmgoVoiceStopping = false
@@ -985,7 +992,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         ))
     )
     /// 只有成功移动后的短暂窗口内，OK 才改为单击；编辑器打开时不抢占 OK。
-    private lazy var mouseClickOnOK = MouseClickOnOKController(
+    private let suppliedMouseClickOnOK: MouseClickOnOKController?
+    private lazy var mouseClickOnOK = suppliedMouseClickOnOK ?? MouseClickOnOKController(
         isEnabled: { [weak self] in
             guard let self else { return false }
             return self.settings.mouseClickOnOKEnabled && !self.macroFeature.isEditorActive
@@ -1345,7 +1353,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         },
         customApplicationURLResolver: @escaping (String) -> URL? = {
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
-        }
+        },
+        mouseClickOnOKController: MouseClickOnOKController? = nil
     ) {
         self.settings = settings
         self.privateFeature = privateFeature
@@ -1357,6 +1366,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         self.diagnosticLogUploader = diagnosticLogUploader
         self.externalActionSender = externalActionSender
         self.customApplicationURLResolver = customApplicationURLResolver
+        self.suppliedMouseClickOnOK = mouseClickOnOKController
         super.init()
         macroFeature.onMacroExecutionEvent = { [weak self] operationID, phase, terminal, elapsed in
             self?.handleMacroFeedbackEvent(
@@ -1886,7 +1896,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self.discoveryHIDMonitor?.cancelConfiguredInteractions(reason: "environment_changed")
                 if event.name != NSWorkspace.didActivateApplicationNotification {
                     self.chromecastAppSwitcher.cancel(reason: "environment_changed")
-                    self.jmgoAppSwitcher.cancel(reason: "environment_changed")
+                    self.cancelJMGOAppSwitchers(reason: "environment_changed")
                 }
             })
         }
@@ -4113,7 +4123,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if !settings.customMappingEnabled || !permissionSnapshot.accessibilityGranted ||
             !permissionSnapshot.inputMonitoringGranted {
             chromecastAppSwitcher.cancel(reason: "mapping_or_permission_unavailable")
-            jmgoAppSwitcher.cancel(reason: "mapping_or_permission_unavailable")
+            resetJMGOButtonState(reason: "mapping_or_permission_unavailable")
             remoteNativeKeyMapper.restore()
             siriNativeKeyMapper.restore()
             chromecastNativeKeyMapper.restore()
@@ -4630,10 +4640,22 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         let requiresAccessibility = [snapshot.single, snapshot.double, snapshot.long].contains {
                 !$0.action.isAppInternal && $0.action != .disabled
             }
+        let allowsRapidPress = settings.allowsRapidPress(for: button, profileID: profileID) ||
+            snapshot.single.allowsSingleClickRepeat ||
+            settings.configuredActionOverride?(profileID, button, .singleClick) != nil ||
+            settings.configuredActionOverride?(profileID, button, .doubleClick) != nil ||
+            settings.configuredActionOverride?(profileID, button, .longPress) != nil ||
+            macroFeature.hasActiveBinding(profileID: profileID, button: button, trigger: .singleClick)
+        let requiresConnectedProfile = source.hasPrefix("jmgo:") || source.hasPrefix("chromecast:")
         controller.handle(phase, button: button, snapshot: snapshot,
+            allowsRapidPress: allowsRapidPress,
+            consumePress: { [weak self] in
+                self?.mouseClickOnOK.handle(button: button, phase: phase) == true
+            },
             valid: { [weak self] in
                 guard let self else { return false }
                 return (!requiresAccessibility || KeyboardInjector.isAccessibilityTrusted) && !self.macroFeature.isEditorActive &&
+                    (!requiresConnectedProfile || profileID.map { self.isRemoteConnected($0) } == true) &&
                     NSWorkspace.shared.frontmostApplication?.processIdentifier == target &&
                     bindingSnapshot.hasSameBinding(as: self.buttonInteractionSnapshot(button, profileID: profileID))
             }, perform: perform, beginHold: { [weak self] configured in
@@ -4680,6 +4702,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         #if SAYALL_CHROMECAST_ENABLED
         if chromecastProfileID == device { resetChromecastButtonState(reason: reason) }
         #endif
+        if let device, settings.remoteDeviceProfiles.contains(where: { $0.id == device && $0.model.isJMGORemote }) {
+            resetJMGOButtonState(profileID: device, reason: reason)
+        }
         #if SAYALL_SIRI_REMOTE_ENABLED
         let devices = appleRemoteProfileIDs.filter { $0.value == device }.map(\.key)
         if appleRemoteAppSwitcherProfileID == device, appleRemoteAppSwitcherSession.isActive {
@@ -9799,6 +9824,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         chromecastLongPressTimers.removeAll()
         chromecastButtonGestureRecognizer.reset()
         chromecastAppSwitcher.cancel(reason: "common_phrases_opened")
+        cancelJMGOAppSwitchers(reason: "common_phrases_opened")
         if appleRemoteAppSwitcherSession.isActive {
             finishAppleRemoteAppSwitcher(reason: "common_phrases_opened", confirmed: false)
         }
@@ -10875,13 +10901,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     }
 
     private func endVoiceSessionIfNeeded(flushAudio: Bool = true) {
-        guard !bluetoothVoiceActive,
-              appleRemoteVoiceDevices.isEmpty,
-              !appleRemoteVoiceStopping,
-              !chromecastVoiceActive,
-              !chromecastVoiceStopping,
-              activeMobileVoiceSource == nil,
-              isStreaming
+        guard isStreaming, VoiceSessionEndPolicy.canEnd(
+              bluetoothActive: bluetoothVoiceActive,
+              appleActive: !appleRemoteVoiceDevices.isEmpty || appleRemoteVoiceStopping,
+              chromecastActive: chromecastVoiceActive || chromecastVoiceStopping,
+              jmgoActive: jmgoVoiceActive || jmgoVoiceStopping,
+              mobileActive: activeMobileVoiceSource != nil)
         else { return }
         voiceTargetActivityMonitor.stop()
         let endedAt = Date()
@@ -12156,13 +12181,14 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         jmgoFnTapReleaseWorkItem?.cancel()
         jmgoFnTapReleaseWorkItem = nil
         jmgoVoiceStopOperation &+= 1
-        if jmgoVoiceActive || jmgoVoiceStopping {
+        let hadVoice = jmgoVoiceActive || jmgoVoiceStopping
+        if hadVoice {
             _ = releaseVoiceKeyIfNeeded(owner: .jmgo, forceSoftware: true)
-            endVoiceSessionIfNeeded(flushAudio: true)
         }
         jmgoVoiceActive = false
         jmgoVoiceStopping = false
         isJMGOVoiceActive = false
+        if hadVoice { endVoiceSessionIfNeeded(flushAudio: true) }
         jmgoVoiceDevice = nil
         activeJMGOVoiceOperationID = nil
         activeJMGOVoiceStartedAt = nil
@@ -12181,6 +12207,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             let profileID = settings.registerJMGORemote(fingerprint: connection.fingerprint)
             jmgoProfileIDs[connection.device] = profileID
             connectedJMGORemoteProfileIDs.insert(profileID)
+            jmgoButtonState.register(profileID)
             if let systemName = connection.systemName,
                let observed = RemoteDeviceNamePolicy.observedSystemName(from: systemName) {
                 remoteSystemDeviceNames[profileID] = observed
@@ -12204,16 +12231,18 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     "connected_devices=\(connectedJMGORemoteProfileIDs.count)"
             )
         } else {
-            if let profileID = jmgoProfileIDs.removeValue(forKey: connection.device) {
+            if let profileID = jmgoProfileIDs[connection.device] {
+                jmgoButtonState.disconnect(profileID, reason: "device_disconnected")
+                jmgoProfileIDs.removeValue(forKey: connection.device)
                 membershipFeature.resetCommonPhrases(source: "jmgo:\(profileID.uuidString)")
                 connectedJMGORemoteProfileIDs.remove(profileID)
                 remoteBatteryLevels.removeValue(forKey: profileID)
                 remotePowerStates.removeValue(forKey: profileID)
+                if settings.selectedRemoteProfileID == profileID { activeRemoteButtons = [] }
             }
             if jmgoVoiceDevice == connection.device {
                 endJMGOVoice(reason: "device_disconnected", isNormal: false)
             }
-            resetJMGOButtonState(reason: "device_disconnected")
             if connectedJMGORemoteProfileIDs.isEmpty {
                 jmgoNativeKeyMapper.restore()
                 jmgoAudioClient.stop()
@@ -12258,7 +12287,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         AppLogger.shared.write("JMGO AUDIO readiness=\(readiness.diagnosticValue)")
     }
 
-    private func handleJMGOControlEvent(_ event: JMGORemoteControlEvent) {
+    func handleJMGOControlEvent(_ event: JMGORemoteControlEvent) {
         if event.control == .voice {
             switch event.phase {
             case .began:
@@ -12280,7 +12309,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
 
         guard let button = event.control.remoteButton else { return }
         if event.phase == .cancelled {
-            resetJMGOButtonState(reason: event.cancellationReason ?? "cancelled")
+            if let profileID = jmgoProfileIDs[event.device] {
+                resetJMGOButtonState(profileID: profileID, reason: event.cancellationReason ?? "cancelled")
+            }
             return
         }
 
@@ -12316,18 +12347,16 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
 
         if isPress {
             selectRemoteProfile(profileID)
-            jmgoPressedButtons.insert(button)
             settings.recordButtonPress(
                 control: .remoteButton(button),
                 source: .bluetoothRemote
             )
             lastRemoteButtonPressProfileID = profileID
             lastRemoteButtonPress = button
-        } else {
-            jmgoPressedButtons.remove(button)
         }
+        jmgoButtonState.handle(isPress ? .press : .release, button: button, profileID: profileID)
         if settings.selectedRemoteProfileID == profileID {
-            activeRemoteButtons = jmgoPressedButtons
+            activeRemoteButtons = jmgoButtonState.buttons(for: profileID)
         }
 
         if suppressConfiguredAction {
@@ -12351,11 +12380,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         phase: RemoteButtonPhase,
         profileID: UUID
     ) {
-        if jmgoAppSwitcher.handle(
+        if jmgoAppSwitchers[profileID]?.handle(
             phase,
             button: button,
             isSwitcherBinding: settings.action(for: button, profileID: profileID) == .appSwitcher
-        ) { return }
+        ) == true { return }
 
         if handleButtonGestureLearning(
             phase,
@@ -12435,7 +12464,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 source: "jmgo:\(profileID.uuidString)",
                 reason: "app_switcher_started"
             )
-            return jmgoAppSwitcher.start(button: button)
+            mousePointerMotion.stopAll(reason: "app_switcher")
+            cancelJMGOAppSwitchers(reason: "session_replaced")
+            let switcher = ChromecastAppSwitcher(logScope: "JMGO REMOTE")
+            jmgoAppSwitchers[profileID] = switcher
+            return switcher.start(button: button)
         }
         guard performExternalConfiguredAction(configured) else {
             AppLogger.shared.write(
@@ -12453,21 +12486,20 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         return true
     }
 
-    private func resetJMGOButtonState(reason: String) {
-        jmgoAppSwitcher.cancel(reason: reason)
-        for profileID in connectedJMGORemoteProfileIDs {
-            if profileID == buttonGestureLearningProfileID {
-                cancelButtonGestureLearning(reason: "jmgo_input_reset")
-            }
-            cancelConfiguredButtonInteractions(
-                source: "jmgo:\(profileID.uuidString)",
-                reason: reason
-            )
+    private func cancelJMGOAppSwitchers(profileID: UUID? = nil, reason: String) {
+        if let profileID {
+            jmgoAppSwitchers.removeValue(forKey: profileID)?.cancel(reason: reason)
+        } else {
+            jmgoAppSwitchers.values.forEach { $0.cancel(reason: reason) }
+            jmgoAppSwitchers.removeAll()
         }
-        guard !jmgoPressedButtons.isEmpty else { return }
-        jmgoPressedButtons.removeAll()
-        if settings.selectedRemoteProfile?.model.isJMGORemote == true {
-            activeRemoteButtons = []
+    }
+
+    private func resetJMGOButtonState(profileID: UUID? = nil, reason: String) {
+        jmgoButtonState.reset(profileID: profileID, reason: reason)
+        if let selected = settings.selectedRemoteProfileID,
+           settings.selectedRemoteProfile?.model.isJMGORemote == true {
+            activeRemoteButtons = jmgoButtonState.buttons(for: selected)
         }
         AppLogger.shared.write("JMGO CONTROL phase=completed result=state_reset reason=\(reason)")
     }
