@@ -1,5 +1,7 @@
 # 无线麦 SayAll
 
+## 新增适配了坚果投影仪遥控器（JMGO）、谷歌遥控器（Chromecast）
+
 [English](README.en.md)
 
 [官网](https://sayall.app/) · [配置教程](https://sayall.app/tutorial/) · [微博](https://weibo.com/getSayAll)
